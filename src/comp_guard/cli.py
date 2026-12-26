@@ -310,6 +310,26 @@ def build_parser() -> argparse.ArgumentParser:
     td_p.add_argument("--out-json", default=None, help="Optional JSON output path.")
     td_p.add_argument("--out-md", default=None, help="Optional Markdown output path.")
 
+    # compact
+    cp_p = subparsers.add_parser(
+        "compact",
+        help="Compress noisy command output with prioritized error signals and SQLite FTS5 drill-down.",
+    )
+    cp_p.add_argument("--adaptive", action="store_true", help="Tighter summary on exit 0; richer diagnostics on non-zero exit.")
+    cp_p.add_argument(
+        "--assert-positive-pass",
+        action="store_true",
+        help="Exit 1 if command exits 0 with zero passed/collected tests detected.",
+    )
+    cp_p.add_argument("--max-bytes", type=int, default=6000, help="Pass through verbatim up to this byte size (default: 6000).")
+    cp_p.add_argument("--max-lines", type=int, default=120, help="Pass through verbatim up to this line count (default: 120).")
+    cp_p.add_argument("--head", type=int, default=18, help="Head lines in compact digest (default: 18).")
+    cp_p.add_argument("--tail", type=int, default=28, help="Tail lines in compact digest (default: 28).")
+    cp_p.add_argument("--obs-db", default=None, help="Path to SQLite FTS5 observation DB.")
+    cp_p.add_argument("--search", nargs=2, metavar=("OBS_ID", "QUERY"), help='Search indexed output: --search <obs_id|all> "<query>".')
+    cp_p.add_argument("--limit", type=int, default=8, help="Max FTS5 search hits (default: 8).")
+    cp_p.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (prefix with --).")
+
     return parser
 
 
@@ -465,6 +485,86 @@ def _cmd_trace_diff(args: argparse.Namespace) -> int:
     return 1 if diff["has_regression"] else 0
 
 
+def _cmd_compact(args: argparse.Namespace) -> int:
+    import subprocess
+
+    from comp_guard.fts_signals import (
+        FtsObsStore,
+        adaptive_profile,
+        compact_text,
+        default_obs_db_path,
+        format_search_hits,
+    )
+    from comp_guard.metrics import extract_pass_count
+
+    db_path = pathlib.Path(args.obs_db) if args.obs_db else default_obs_db_path()
+    store = FtsObsStore(db_path)
+
+    if args.search is not None:
+        obs_id, query = args.search
+        hits = store.search(query, obs_id=obs_id, limit=args.limit)
+        sys.stdout.write(format_search_hits(hits, query, obs_id=obs_id) + "\n")
+        return 0
+
+    cmd = list(args.cmd or [])
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if cmd:
+        proc = subprocess.run(
+            cmd,
+            shell=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        raw_text = proc.stdout or ""
+        exit_code = proc.returncode
+    elif not sys.stdin.isatty():
+        raw_text = sys.stdin.read()
+        exit_code = 0
+    else:
+        raise ValueError(
+            'Expected -- <command...>, piped stdin, or --search <obs_id|all> "<query>"'
+        )
+
+    prof = (
+        adaptive_profile(exit_code)
+        if args.adaptive
+        else {
+            "max_bytes": args.max_bytes,
+            "max_lines": args.max_lines,
+            "head_n": args.head,
+            "tail_n": args.tail,
+            "signal_limit": 25,
+            "context_lines": 1,
+        }
+    )
+    raw_bytes = len(raw_text.encode("utf-8", errors="replace"))
+    raw_lines = len(raw_text.splitlines())
+    obs_id = ""
+    if raw_bytes > prof["max_bytes"] or raw_lines > prof["max_lines"]:
+        obs_id = store.index(raw_text, source="compact")
+    out = compact_text(
+        raw_text,
+        exit_code=exit_code,
+        label="fts-signals",
+        obs_id=obs_id,
+        search_hint='comp-guard compact --search {obs_id} "<keywords>"',
+        **prof,
+    )
+    sys.stdout.write(out)
+
+    if args.assert_positive_pass and exit_code == 0 and extract_pass_count(raw_text) == 0:
+        print(
+            "comp-guard: zero passed tests detected at exit 0 (--assert-positive-pass)",
+            file=sys.stderr,
+        )
+        return 1
+    return exit_code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the ``comp-guard`` CLI."""
     parser = build_parser()
@@ -482,6 +582,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_trace_audit(args)
         if args.command == "trace-diff":
             return _cmd_trace_diff(args)
+        if args.command == "compact":
+            return _cmd_compact(args)
         raise ValueError(f"Unknown command: {args.command}")
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"comp-guard error: {exc}", file=sys.stderr)

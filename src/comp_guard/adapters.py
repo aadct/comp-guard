@@ -24,6 +24,8 @@ BUILTIN_ADAPTERS: tuple[str, ...] = (
     "head-tail",
     "tail-200",
     "hybrid-grep-tail",
+    "fts-signals",
+    "fts-signals-adaptive",
     "rtk",
     "rtk-log",
     "rtk-err",
@@ -685,6 +687,60 @@ class HybridGrepTailAdapter(BaseAdapter):
         )
 
 
+class FtsSignalsAdapter(BaseAdapter):
+    """Signal-prioritized pass-through/head-tail compactor (fixed or exit-adaptive)."""
+
+    def __init__(
+        self,
+        *,
+        adaptive: bool = False,
+        max_bytes: int = 6000,
+        max_lines: int = 120,
+        head_n: int = 18,
+        tail_n: int = 28,
+        signal_limit: int = 25,
+        context_lines: int = 1,
+        name: str | None = None,
+    ) -> None:
+        self.adaptive = adaptive
+        self.max_bytes = max_bytes
+        self.max_lines = max_lines
+        self.head_n = head_n
+        self.tail_n = tail_n
+        self.signal_limit = signal_limit
+        self.context_lines = context_lines
+        self.name = name or ("fts-signals-adaptive" if adaptive else "fts-signals")
+
+    def run(self, case: TestCase, timeout_sec: float = 15.0) -> AdapterResult:
+        from comp_guard.fts_signals import compact_text
+
+        start = time.perf_counter()
+        exit_code = case.spec.expected_exit_code
+        kwargs = dict(
+            exit_code=exit_code,
+            label=self.name,
+            adaptive=self.adaptive,
+            max_bytes=self.max_bytes,
+            max_lines=self.max_lines,
+            head_n=self.head_n,
+            tail_n=self.tail_n,
+            signal_limit=self.signal_limit,
+            context_lines=self.context_lines,
+        )
+        out = compact_text(case.stdout, **kwargs) if case.stdout else ""
+        err = compact_text(case.stderr, **kwargs) if case.stderr else ""
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return AdapterResult(
+            adapter_name=self.name,
+            case_id=case.case_id,
+            stdout=out,
+            stderr=err,
+            exit_code=exit_code,
+            duration_ms=elapsed_ms,
+            invoked_command=(self.name,),
+        )
+
+
 class _BaseRtkAdapter(BaseAdapter):
     """Shared binary resolution and isolated execution helpers for rtk adapters."""
 
@@ -921,6 +977,10 @@ def get_adapter(name: str, binary_path: str | None = None) -> BaseAdapter:
         return Tail200Adapter()
     if key == "hybrid-grep-tail":
         return HybridGrepTailAdapter()
+    if key == "fts-signals":
+        return FtsSignalsAdapter(adaptive=False)
+    if key == "fts-signals-adaptive":
+        return FtsSignalsAdapter(adaptive=True)
     if key == "rtk":
         return RtkAdapter(binary_path=binary_path)
     if key == "rtk-log":

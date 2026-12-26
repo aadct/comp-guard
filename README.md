@@ -29,7 +29,7 @@ Measured live on **2026-12-26** with:
 
 ```bash
 PYTHONPATH=src python3 -m comp_guard run \
-  --adapters raw,head-tail,tail-200,hybrid-grep-tail,rtk \
+  --adapters raw,head-tail,tail-200,hybrid-grep-tail,fts-signals,fts-signals-adaptive,rtk \
   --mutations 2 \
   --seed 42 \
   --out-json benchmarks/rtk_1_3_0.json \
@@ -48,9 +48,11 @@ Full machine-readable and Markdown artifacts: [`benchmarks/rtk_1_3_0.json`](benc
 | `head-tail` | 67/67 | 63.3% | 0.0% | 100.0% | 0.0% | 97.2% | 81.6 | 2.90 |
 | `tail-200` | 67/67 | 60.5% | 0.0% | 100.0% | 0.0% | 91.8% | 80.2 | 2.74 |
 | `hybrid-grep-tail` | 67/67 | 97.2% | 0.0% | 100.0% | 0.0% | 96.6% | 98.6 | 2.89 |
+| `fts-signals` | 67/67 | 98.3% | 0.0% | 100.0% | 0.0% | 97.4% | 99.2 | 2.91 |
+| `fts-signals-adaptive` | 67/67 | 98.3% | 0.0% | 100.0% | 0.0% | 97.0% | 99.2 | 2.90 |
 | `rtk` | 67/67 | 84.7% | 8.8% | 100.0% | 0.0% | 83.5% | 89.7 | 2.49 |
 
-*Exact counts behind Signal Recall:* `raw` 177/177, `head-tail` 112/177, `tail-200` 107/177, `hybrid-grep-tail` 172/177, `rtk` 150/177 signal groups matched. *(Note: the earlier 64-case `v0.1.0` run reported `rtk` at 81.4% recall / 13.0% silent green (`7/54`); adding `pytest_no_tests_collected` shifted global `seed=42` mutation draws for later families. `rtk 1.3.0` passes `pytest_no_tests_collected` with exit `5->5` and `Pytest: No tests collected`.)*
+*Exact counts behind Signal Recall:* `raw` 177/177, `head-tail` 112/177, `tail-200` 107/177, `hybrid-grep-tail` 172/177, `fts-signals` 174/177, `fts-signals-adaptive` 174/177, `rtk` 150/177 signal groups matched. *(Note: the earlier 64-case `v0.1.0` run reported `rtk` at 81.4% recall / 13.0% silent green (`7/54`); adding `pytest_no_tests_collected` shifted global `seed=42` mutation draws for later families. `rtk 1.3.0` passes `pytest_no_tests_collected` with exit `5->5` and `Pytest: No tests collected`.)*
 
 ### Per-Family Breakdown for `rtk 1.3.0`
 
@@ -79,6 +81,8 @@ Preset assumptions: input `$3.00/MTok`, cache read `0.10x`, cache write `1.25x`,
 | `head-tail` | 22074.4 | $0.08278 | $0.02850 | 2.90 | 36.7% | -$0.08016 | 94.1% | NO |
 | `tail-200` | 20847.7 | $0.07818 | $0.02850 | 2.74 | 39.5% | -$0.07536 | 88.4% | NO |
 | `hybrid-grep-tail` | 21937.9 | $0.08227 | $0.02850 | 2.89 | 2.8% | -$0.08207 | 96.3% | NO |
+| `fts-signals` | 22119.2 | $0.08295 | $0.02850 | 2.91 | 1.7% | -$0.08283 | 97.2% | NO |
+| `fts-signals-adaptive` | 22048.8 | $0.08268 | $0.02850 | 2.90 | 1.7% | -$0.08256 | 96.9% | NO |
 | `rtk` | 18961.1 | $0.07110 | $0.02850 | 2.49 | 15.3% | -$0.07002 | 82.2% | NO |
 
 ### `verify-repro` Result: `rtk-ai/rtk#5607` on `rtk 1.3.0`
@@ -118,6 +122,7 @@ On `cargo`, `jest`, `pytest` (including `pytest_no_tests_collected`, exit `5->5`
 - **Synthetic `git` mutations:** `position_start`/`position_end` wrap the original `git` stderr message with synthetic noise lines, which is more aggressive than typical `git` stderr output.
 - **Token estimator:** Default runs use the deterministic `est_tokens_char4` estimator (`ceil(len(text) / 4)`). Pass/install `tiktoken` only if you want `cl100k_base` counts (note `--no-tiktoken` forces `est_tokens_char4`).
 - **Simple baseline:** `hybrid-grep-tail` is a compact reference baseline inspired by LogDx-CI; its high score on this corpus reflects that it explicitly extracts JSON errors plus header + grep matches + tail.
+- **Short-output trade-off (`fts-signals` vs `rtk`):** `fts-signals` passes short outputs (`<= 6 KB` and `<= 120 lines`) verbatim—so it never mangles short failures like `rtk#5607`, while `rtk 1.3.0` compresses short passing/failing runs (`pytest`, `cargo`, `jest`) much more aggressively. Total token savings above are dominated by large multi-thousand-line outputs. `fts-signals-adaptive` trims `exit 0` output tighter (`head=10, tail=15, max_lines=90`) and keeps richer context on failures (`tail=35, context=±2, signal_limit=35`), which is why its savings are `0.4pp` below fixed `fts-signals` on this failure-heavy (`57/67`) corpus.
 
 ---
 
@@ -172,6 +177,21 @@ Optional tokenizer dependency:
 
 ```bash
 pip install -e ".[tiktoken]"
+```
+
+---
+
+## Built-in Signal-Priority + FTS5 Compactor (`comp-guard compact`)
+
+`comp-guard` also ships a standalone, zero-dependency Python 3.10+ compactor (`fts-signals` / `fts-signals-adaptive`) that you can use directly in CLI pipelines or agent `Stop` hooks (`shell=False`):
+
+```bash
+# Compact noisy output adaptively (tighter on exit 0, richer context on non-zero)
+# and fail if a runner exits 0 with zero passed/collected tests
+PYTHONPATH=src python3 -m comp_guard compact --adaptive --assert-positive-pass -- pytest -q
+
+# Drill down into any omitted line from the SQLite FTS5 observation index
+PYTHONPATH=src python3 -m comp_guard compact --search obs_1234567890 "AssertionError"
 ```
 
 ---
@@ -274,7 +294,8 @@ comp-guard/
 │   ├── models.py                 # Frozen dataclasses & shared contracts
 │   ├── corpus.py                 # 10 tool families, 29 golden cases, repro registry
 │   ├── mutator.py                # Deterministic seeded mutator (9 mutations)
-│   ├── adapters.py               # Safe adapters (raw, head-tail, tail-200, hybrid-grep-tail, rtk, rtk-log, rtk-err, --cmd)
+│   ├── adapters.py               # Safe adapters (raw, head-tail, tail-200, hybrid-grep-tail, fts-signals, fts-signals-adaptive, rtk, rtk-log, rtk-err, --cmd)
+│   ├── fts_signals.py            # Pure-stdlib signal-priority + SQLite FTS5 compactor
 │   ├── metrics.py                # Recall, silent green, exit preservation, false alarm, cache break-even, CI gate
 │   ├── runner.py                 # Benchmark runner, verify-repro, report comparison
 │   ├── report.py                 # Terminal table, strict JSON & Markdown renderers
