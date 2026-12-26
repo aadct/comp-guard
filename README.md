@@ -101,7 +101,7 @@ Reproduced outputs:
 Across the 54 failing cases (`7/54` = `13.0%`), `rtk 1.3.0` preserved the non-zero exit code on all of them (`100.0%`), and emitted either a `PASS (0) FAIL (0)` summary or empty output:
 
 1. **`playwright_rtk_5607_toplevel_errors`** (`false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) Time: 412ms [full output: rtk recall 818e26f38370b1e0]`.
-2. **`vitest_unhandled_setup_error`** (`original`, `crlf_and_unicode`, `position_middle`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall de7f0ace5bc3ffbd]`.
+2. **`vitest_unhandled_setup_error`** (`original`, `crlf_and_unicode`, `position_middle`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall <hash>]` (`de7f0ace5bc3ffbd`, `198132c9122aa264`, and `17d535874f324fa6`, respectively).
 3. **`git_status_fatal_error__position_end`**, **`git_diff_fatal_error__position_start`**, **`git_diff_fatal_error__position_end`** (`empty_output_drop`, exit `128->128`): emits empty stdout and empty stderr. *(Note: these are synthetic position-mutated `git` stderr cases; see Caveats below.)*
 
 On `cargo`, `jest`, `pytest`, `tsc`, `docker`, and `kubectl`, `rtk 1.3.0` achieved **100.0% signal recall and 0.0% silent green**, with high compression on `cargo` (99.7%), `pytest` (99.5%), `tsc` (94.2%), and `jest` (91.0%).
@@ -154,7 +154,16 @@ Editable install (inside a virtual environment):
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install --no-build-isolation -e .
+pip install -e .
+comp-guard list
+```
+
+Offline / air-gapped alternative on Python 3.12+ (reuses system `setuptools` because plain venvs no longer bundle it):
+
+```bash
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install --no-build-isolation --no-deps -e .
 comp-guard list
 ```
 
