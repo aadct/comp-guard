@@ -25,6 +25,7 @@ __all__ = [
     "estimate_tokens",
     "evaluate_case",
     "evaluate_gate",
+    "extract_pass_count",
     "get_pricing_preset",
     "strip_ansi",
     "summarize_adapter",
@@ -37,6 +38,8 @@ ANSI_ESCAPE_RE: re.Pattern[str] = re.compile(
 
 DEFAULT_FALSE_GREEN_PATTERNS: tuple[str, ...] = (
     r"PASS\s*\(\s*0\s*\)\s*FAIL\s*\(\s*0\s*\)",
+    r"\bPASS\s*\(\s*0\s*\)",
+    r"\b0\s+passed\b",
     r"\b0\s+fail(?:ed|ures?|ing)?\b",
     r"\b0\s+errors?(?:\(s\))?\b",
     r"\ball\s+tests?\s+passed\b",
@@ -127,6 +130,24 @@ _REAL_ERROR_CI_RE: re.Pattern[str] = re.compile(
 # Case-sensitive error codes/signals (avoids matching hex hashes or prose).
 _REAL_ERROR_CS_RE: re.Pattern[str] = re.compile(
     r"\bTS\d{4}\b|\berror\[E\d{4}\]|\bE\d{4}\b|\bSIG(?:KILL|SEGV|ABRT|TERM)\b"
+)
+
+# Test-runner pass-count extractors (pytest, cargo, playwright, vitest, jest, Go).
+_PASS_COUNT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bPASS\s*\(\s*(\d+)\s*\)", re.IGNORECASE),
+    re.compile(r"\bpassed\s*[:=]\s*(\d+)\b", re.IGNORECASE),
+    re.compile(r"\b(\d+)\s+passed\b", re.IGNORECASE),
+    re.compile(r'"numPassedTests"\s*:\s*(\d+)\b'),
+)
+_PLAYWRIGHT_JSON_MARKER_RE: re.Pattern[str] = re.compile(
+    r'"(?:stats|unexpected|suites)"\s*:'
+)
+_PLAYWRIGHT_EXPECTED_RE: re.Pattern[str] = re.compile(
+    r'"expected"\s*:\s*(\d+)\b'
+)
+_ZERO_TESTS_COLLECTED_RE: re.Pattern[str] = re.compile(
+    r"\bcollected\s+0\s+items\b|\bno\s+tests?\s+(?:ran|collected|found)\b|\[\s*no\s+test\s+files\s*\]",
+    re.IGNORECASE,
 )
 
 PRICING_PRESETS: dict[str, CacheModelParams] = {
@@ -264,6 +285,30 @@ def _has_real_error_marker(text: str) -> bool:
     return bool(_REAL_ERROR_CI_RE.search(text) or _REAL_ERROR_CS_RE.search(text))
 
 
+def extract_pass_count(text: str) -> int | None:
+    """Extract the highest reported passed-test count from test-runner output.
+
+    Returns ``0`` for explicit zero-passed or zero-tests-collected summaries,
+    a positive integer when passed tests are reported, or ``None`` when no
+    recognized test-runner summary is present.
+    """
+    cleaned = _normalize_for_match(text)
+    if not cleaned.strip():
+        return None
+    counts: list[int] = []
+    for regex in _PASS_COUNT_PATTERNS:
+        for match in regex.finditer(cleaned):
+            counts.append(int(match.group(1)))
+    if _PLAYWRIGHT_JSON_MARKER_RE.search(cleaned):
+        for match in _PLAYWRIGHT_EXPECTED_RE.finditer(cleaned):
+            counts.append(int(match.group(1)))
+    if counts:
+        return max(counts)
+    if _ZERO_TESTS_COLLECTED_RE.search(cleaned):
+        return 0
+    return None
+
+
 def _check_silent_green(
     case: TestCase,
     result: AdapterResult,
@@ -297,6 +342,10 @@ def _check_silent_green(
                 scrubbed = re.sub(pat, " ", scrubbed, flags=re.IGNORECASE | re.MULTILINE)
             if not _has_real_error_marker(scrubbed):
                 return (True, "false_green_pattern")
+        if extract_pass_count(comp_clean) == 0:
+            scrubbed = _BENIGN_ZERO_ERROR_RE.sub(" ", comp_clean)
+            if not _has_real_error_marker(scrubbed):
+                return (True, "zero_pass_count")
 
     return (False, "")
 
@@ -412,6 +461,11 @@ def evaluate_case(
         case, result, raw_clean, comp_clean, matched_tuple
     )
     false_alarm = _check_false_alarm(case, result, raw_clean, comp_clean)
+    zero_pass_drop = False
+    if not is_failure and not result.timed_out and result.exit_code == 0:
+        raw_pass = extract_pass_count(raw_clean)
+        if raw_pass is not None and raw_pass > 0:
+            zero_pass_drop = extract_pass_count(comp_clean) == 0
 
     return CaseEvaluation(
         case_id=case.case_id,
@@ -440,6 +494,7 @@ def evaluate_case(
         byte_compression_ratio=byte_ratio,
         token_compression_ratio=token_ratio,
         duration_ms=result.duration_ms,
+        zero_pass_drop=zero_pass_drop,
     )
 
 
@@ -563,6 +618,7 @@ def summarize_adapter(
     passing = [e for e in evaluated if not e.is_failure]
     failing_cases = len(failing)
     passing_cases = len(passing)
+    zero_pass_drops = sum(1 for e in passing if e.zero_pass_drop)
 
     matched_groups = sum(len(e.matched_signal_groups) for e in failing)
     total_groups = sum(
@@ -685,6 +741,7 @@ def summarize_adapter(
             "token_compression_ratio": fam_tok_ratio,
             "token_savings_pct": fam_tok_savings,
             "safety_score": fam_safety,
+            "zero_pass_drops": sum(1 for e in fam_pass if e.zero_pass_drop),
         }
 
     return AdapterSummary(
@@ -708,6 +765,7 @@ def summarize_adapter(
         safety_score=safety_score,
         cache_break_even=cache_break_even,
         by_family=by_family,
+        zero_pass_drops=zero_pass_drops,
     )
 
 

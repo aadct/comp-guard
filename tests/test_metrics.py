@@ -4,12 +4,14 @@ from __future__ import annotations
 import math
 import unittest
 
+from comp_guard.corpus import get_corpus
 from comp_guard.metrics import (
     PRICING_PRESETS,
     compute_cache_break_even,
     estimate_tokens,
     evaluate_case,
     evaluate_gate,
+    extract_pass_count,
     get_pricing_preset,
     strip_ansi,
     summarize_adapter,
@@ -140,6 +142,84 @@ class TestEvaluateCaseEdgeCases(unittest.TestCase):
         res = _result(case, stdout="0 failed\nERROR: setup crashed unexpectedly\n", exit_code=1)
         ev = evaluate_case(case, res, prefer_tiktoken=False)
         self.assertFalse(ev.silent_green)
+
+    def test_zero_pass_count_and_extract_pass_count(self) -> None:
+        self.assertEqual(extract_pass_count("Pytest: 14 passed in 0.36s\n"), 14)
+        self.assertEqual(extract_pass_count("PASS (2) FAIL (0)\n"), 2)
+        self.assertEqual(extract_pass_count("cargo test: 8 passed (1 suite, 0.03s)\n"), 8)
+        self.assertEqual(extract_pass_count("Summary: passed=3 failed=0 errors=0\n"), 3)
+        self.assertEqual(extract_pass_count("Test Files 0 passed\nTests 3 passed\n"), 3)
+        self.assertEqual(extract_pass_count('{"numPassedTests": 4, "numFailedTests": 0}'), 4)
+        self.assertEqual(extract_pass_count('{"stats": {"expected": 2, "unexpected": 0}}'), 2)
+        self.assertEqual(extract_pass_count('{"stats": {"expected": 0, "unexpected": 0}}'), 0)
+        self.assertEqual(extract_pass_count("PASS (0) FAIL (0)\n"), 0)
+        self.assertEqual(extract_pass_count("collected 0 items\nno tests ran\n"), 0)
+        self.assertEqual(extract_pass_count("? pkg/foo [no test files]\n"), 0)
+        self.assertIsNone(extract_pass_count('{"expected": 0}'))
+        self.assertIsNone(extract_pass_count("bypassed=0\nBYPASS (0)\n"))
+        self.assertIsNone(extract_pass_count(""))
+
+        fail_case = _fail_case()
+        ev_zero_pat = evaluate_case(fail_case, _result(fail_case, stdout="Pytest: 0 passed\n", exit_code=1), False)
+        self.assertTrue(ev_zero_pat.silent_green)
+        self.assertEqual(ev_zero_pat.silent_green_reason, "false_green_pattern")
+
+        ev_pass_zero_tok = evaluate_case(fail_case, _result(fail_case, stdout="PASS (0)\n", exit_code=1), False)
+        self.assertTrue(ev_pass_zero_tok.silent_green)
+        self.assertEqual(ev_pass_zero_tok.silent_green_reason, "false_green_pattern")
+
+        ev_zero_struct = evaluate_case(
+            fail_case,
+            _result(fail_case, stdout='{"numPassedTests": 0}\n', exit_code=1),
+            False,
+        )
+        self.assertTrue(ev_zero_struct.silent_green)
+        self.assertEqual(ev_zero_struct.silent_green_reason, "zero_pass_count")
+
+        ev_zero_with_fail = evaluate_case(
+            fail_case,
+            _result(fail_case, stdout="0 passed, 2 failed\n", exit_code=1),
+            False,
+        )
+        self.assertFalse(ev_zero_with_fail.silent_green)
+
+        pass_case = _pass_case()
+        dropped = evaluate_case(
+            pass_case,
+            _result(pass_case, stdout="PASS (0) FAIL (0)\n", exit_code=0),
+            False,
+        )
+        self.assertTrue(dropped.zero_pass_drop)
+        self.assertFalse(dropped.false_alarm)
+        self.assertTrue(dropped.exit_preserved)
+        summary = summarize_adapter("dropper", [dropped], get_pricing_preset("claude-sonnet-4"))
+        self.assertEqual(summary.zero_pass_drops, 1)
+
+        empty_case = _pass_case(stdout="PASS (0) FAIL (0)\n")
+        empty_ev = evaluate_case(
+            empty_case,
+            _result(empty_case, stdout="PASS (0) FAIL (0)\n", exit_code=0),
+            False,
+        )
+        self.assertFalse(empty_ev.zero_pass_drop)
+
+        no_tests = next(
+            c for c in get_corpus(families=["pytest"]) if c.case_id == "pytest_no_tests_collected"
+        )
+        self.assertEqual(no_tests.spec.expected_exit_code, 5)
+        raw_nt = evaluate_case(no_tests, _result(no_tests, stdout=no_tests.stdout, exit_code=5), False)
+        self.assertEqual(raw_nt.signal_recall, 1.0)
+        self.assertFalse(raw_nt.silent_green)
+        self.assertTrue(raw_nt.exit_preserved)
+
+        rtk_like = evaluate_case(no_tests, _result(no_tests, stdout="Pytest: No tests collected\n", exit_code=5), False)
+        self.assertEqual(rtk_like.signal_recall, 1.0)
+        self.assertFalse(rtk_like.silent_green)
+        self.assertTrue(rtk_like.exit_preserved)
+
+        swallowed_nt = evaluate_case(no_tests, _result(no_tests, stdout="PASS (0) FAIL (0)\n", exit_code=0), False)
+        self.assertTrue(swallowed_nt.silent_green)
+        self.assertFalse(swallowed_nt.exit_preserved)
 
     def test_ansi_wrapped_and_crlf_cyrillic_matching(self) -> None:
         case = _fail_case(

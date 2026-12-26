@@ -187,6 +187,10 @@ def render_terminal_table(report: BenchmarkReport) -> str:
         "Note: BreakEven = extra recovery turns before token savings turn negative "
         "(analytical sensitivity model, not actual LLM API billing)."
     )
+    zero_drops = [s for s in report.summaries if s.zero_pass_drops > 0]
+    if zero_drops:
+        detail = ", ".join(f"{s.adapter_name}={s.zero_pass_drops}" for s in zero_drops)
+        lines.append(f"Warning: zero-pass drops on passing controls: {detail}")
     if report.gate_passed:
         lines.append("CI Gate: PASS")
     else:
@@ -347,6 +351,11 @@ def render_markdown_report(report: BenchmarkReport) -> str:
         lines.append("")
         for failure in report.gate_failures:
             lines.append(f"- {failure}")
+    zero_drops = [s for s in report.summaries if s.zero_pass_drops > 0]
+    if zero_drops:
+        detail = ", ".join(f"`{s.adapter_name}`={s.zero_pass_drops}" for s in zero_drops)
+        lines.append("")
+        lines.append(f"**Zero-Pass Drops (passing controls):** {detail}")
 
     estimator = (
         report.summaries[0].token_estimator

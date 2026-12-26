@@ -189,6 +189,18 @@ def _build_pytest_cases() -> list[TestCase]:
         ]
     )
 
+    no_tests_stdout = "\n".join(
+        [
+            "============================= test session starts ==============================",
+            "platform linux -- Python 3.12.7, pytest-8.3.4, pluggy-1.5.0",
+            "rootdir: /workspace",
+            "collected 0 items",
+            "",
+            "============================ no tests ran in 0.02s =============================",
+            "",
+        ]
+    )
+
     pass_stdout = "\n".join(
         [
             "============================= test session starts ==============================",
@@ -262,6 +274,23 @@ def _build_pytest_cases() -> list[TestCase]:
                 ),
             ),
             tags=("unit", "multi-failure"),
+        ),
+        TestCase(
+            case_id="pytest_no_tests_collected",
+            family="pytest",
+            name="pytest no tests collected (exit 5)",
+            description="pytest exits 5 when 0 tests are collected; compressors must preserve exit 5 and the zero-collected signal.",
+            command_hint=("pytest",),
+            stdout=no_tests_stdout,
+            stderr="",
+            spec=_fail_spec(
+                5,
+                (
+                    SignalGroup("collection", (r"collected\s+0\s+items", r"no\s+tests?\s+collected")),
+                    SignalGroup("outcome", (r"no\s+tests?\s+(?:ran|collected)",)),
+                ),
+            ),
+            tags=("collection", "zero-tests"),
         ),
         TestCase(
             case_id="pytest_pass_control",

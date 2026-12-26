@@ -92,6 +92,7 @@ class CaseEvaluation:
     byte_compression_ratio: float
     token_compression_ratio: float
     duration_ms: float
+    zero_pass_drop: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,7 @@ class AdapterSummary:
     safety_score: float
     cache_break_even: CacheBreakEven
     by_family: dict[str, dict[str, float | int]]
+    zero_pass_drops: int = 0
 
 
 @dataclass(frozen=True)

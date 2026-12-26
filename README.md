@@ -36,7 +36,7 @@ PYTHONPATH=src python3 -m comp_guard run \
   --out-md benchmarks/rtk_1_3_0.md
 ```
 
-Environment: `Python 3.14.4 (CPython)` · `Linux-7.0.0-48-generic-x86_64-with-glibc2.43` · `rtk 1.3.0` · `28` golden cases (`18` failing, `10` passing controls) across `10` tool families + `2` seeded mutations per failing case = **`64` total cases** (`54` failing, `10` passing) · token estimator `est_tokens_char4`.
+Environment: `Python 3.14.4 (CPython)` · `Linux-7.0.0-48-generic-x86_64-with-glibc2.43` · `rtk 1.3.0` · `29` golden cases (`19` failing, `10` passing controls) across `10` tool families + `2` seeded mutations per failing case = **`67` total cases** (`57` failing, `10` passing) · token estimator `est_tokens_char4`.
 
 Full machine-readable and Markdown artifacts: [`benchmarks/rtk_1_3_0.json`](benchmarks/rtk_1_3_0.json) and [`benchmarks/rtk_1_3_0.md`](benchmarks/rtk_1_3_0.md).
 
@@ -44,28 +44,28 @@ Full machine-readable and Markdown artifacts: [`benchmarks/rtk_1_3_0.json`](benc
 
 | Adapter | Evaluated | Signal Recall | Silent Green | Exit Preserved | False Alarm | Token Savings | Safety Score | Break-Even Turns |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `raw` | 64/64 | 100.0% | 0.0% | 100.0% | 0.0% | 0.0% | 100.0 | 0.00 |
-| `head-tail` | 64/64 | 59.3% | 0.0% | 100.0% | 0.0% | 97.1% | 79.7 | 3.04 |
-| `tail-200` | 64/64 | 58.1% | 0.0% | 100.0% | 0.0% | 91.6% | 79.1 | 2.87 |
-| `hybrid-grep-tail` | 64/64 | 96.5% | 0.0% | 100.0% | 0.0% | 96.5% | 98.3 | 3.02 |
-| `rtk` | 64/64 | 81.4% | 13.0% | 100.0% | 0.0% | 83.5% | 86.8 | 2.61 |
+| `raw` | 67/67 | 100.0% | 0.0% | 100.0% | 0.0% | 0.0% | 100.0 | 0.00 |
+| `head-tail` | 67/67 | 63.3% | 0.0% | 100.0% | 0.0% | 97.2% | 81.6 | 2.90 |
+| `tail-200` | 67/67 | 60.5% | 0.0% | 100.0% | 0.0% | 91.8% | 80.2 | 2.74 |
+| `hybrid-grep-tail` | 67/67 | 97.2% | 0.0% | 100.0% | 0.0% | 96.6% | 98.6 | 2.89 |
+| `rtk` | 67/67 | 84.7% | 8.8% | 100.0% | 0.0% | 83.5% | 89.7 | 2.49 |
 
-*Exact counts behind Signal Recall:* `raw` 172/172, `head-tail` 102/172, `tail-200` 100/172, `hybrid-grep-tail` 166/172, `rtk` 140/172 signal groups matched.
+*Exact counts behind Signal Recall:* `raw` 177/177, `head-tail` 112/177, `tail-200` 107/177, `hybrid-grep-tail` 172/177, `rtk` 150/177 signal groups matched. *(Note: the earlier 64-case `v0.1.0` run reported `rtk` at 81.4% recall / 13.0% silent green (`7/54`); adding `pytest_no_tests_collected` shifted global `seed=42` mutation draws for later families. `rtk 1.3.0` passes `pytest_no_tests_collected` with exit `5->5` and `Pytest: No tests collected`.)*
 
 ### Per-Family Breakdown for `rtk 1.3.0`
 
 | Family | Failing | Passing | Signal Recall | Silent Green | Exit Preserved | False Alarm | Token Savings |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `cargo` | 6 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 99.7% |
-| `docker` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 2.0% |
-| `git` | 6 | 1 | 30.8% | 50.0% | 100.0% | 0.0% | 99.5% |
-| `jest` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 91.0% |
-| `kubectl` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 0.4% |
-| `log` | 6 | 1 | 85.7% | 0.0% | 100.0% | 0.0% | 99.9% |
-| `playwright` | 9 | 1 | 54.2% | 11.1% | 100.0% | 0.0% | 98.7% |
-| `pytest` | 9 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 99.5% |
-| `tsc` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 94.2% |
-| `vitest` | 6 | 1 | 50.0% | 50.0% | 100.0% | 0.0% | 96.4% |
+| `cargo` | 6 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 96.6% |
+| `docker` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 0.4% |
+| `git` | 6 | 1 | 66.7% | 33.3% | 100.0% | 0.0% | 98.2% |
+| `jest` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 91.3% |
+| `kubectl` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 2.1% |
+| `log` | 6 | 1 | 88.9% | 0.0% | 100.0% | 0.0% | 99.9% |
+| `playwright` | 9 | 1 | 41.7% | 11.1% | 100.0% | 0.0% | 99.2% |
+| `pytest` | 12 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 99.5% |
+| `tsc` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 96.7% |
+| `vitest` | 6 | 1 | 66.7% | 33.3% | 100.0% | 0.0% | 97.4% |
 
 ### Analytical Prompt-Cache Break-Even Model (`claude-sonnet-4` preset)
 
@@ -76,10 +76,10 @@ Preset assumptions: input `$3.00/MTok`, cache read `0.10x`, cache write `1.25x`,
 | Adapter | Avg Saved Tok | Direct Savings/Call | Recovery Turn Cost | Break-Even Turns | Est. Loss Rate | Expected Delta/Call | Net Savings % | Net Loss? |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | `raw` | 0.0 | $0.00000 | $0.02850 | 0.00 | 0.0% | $0.00000 | 0.0% | NO |
-| `head-tail` | 23102.3 | $0.08663 | $0.02850 | 3.04 | 40.7% | -$0.08373 | 93.9% | NO |
-| `tail-200` | 21784.3 | $0.08169 | $0.02850 | 2.87 | 41.9% | -$0.07871 | 88.2% | NO |
-| `hybrid-grep-tail` | 22950.6 | $0.08606 | $0.02850 | 3.02 | 3.5% | -$0.08582 | 96.2% | NO |
-| `rtk` | 19866.8 | $0.07450 | $0.02850 | 2.61 | 18.6% | -$0.07317 | 82.0% | NO |
+| `head-tail` | 22074.4 | $0.08278 | $0.02850 | 2.90 | 36.7% | -$0.08016 | 94.1% | NO |
+| `tail-200` | 20847.7 | $0.07818 | $0.02850 | 2.74 | 39.5% | -$0.07536 | 88.4% | NO |
+| `hybrid-grep-tail` | 21937.9 | $0.08227 | $0.02850 | 2.89 | 2.8% | -$0.08207 | 96.3% | NO |
+| `rtk` | 18961.1 | $0.07110 | $0.02850 | 2.49 | 15.3% | -$0.07002 | 82.2% | NO |
 
 ### `verify-repro` Result: `rtk-ai/rtk#5607` on `rtk 1.3.0`
 
@@ -98,19 +98,20 @@ Reproduced outputs:
 
 ### What Triggered Silent-Green Cases on `rtk 1.3.0`
 
-Across the 54 failing cases (`7/54` = `13.0%`), `rtk 1.3.0` preserved the non-zero exit code on all of them (`100.0%`), and emitted either a `PASS (0) FAIL (0)` summary or empty output:
+Across the 57 failing cases (`5/57` = `8.8%`), `rtk 1.3.0` preserved the non-zero exit code on all of them (`100.0%`), and emitted either a `PASS (0) FAIL (0)` summary or empty output:
 
 1. **`playwright_rtk_5607_toplevel_errors`** (`false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) Time: 412ms [full output: rtk recall 818e26f38370b1e0]`.
-2. **`vitest_unhandled_setup_error`** (`original`, `crlf_and_unicode`, `position_middle`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall <hash>]` (`de7f0ace5bc3ffbd`, `198132c9122aa264`, and `17d535874f324fa6`, respectively).
-3. **`git_status_fatal_error__position_end`**, **`git_diff_fatal_error__position_start`**, **`git_diff_fatal_error__position_end`** (`empty_output_drop`, exit `128->128`): emits empty stdout and empty stderr. *(Note: these are synthetic position-mutated `git` stderr cases; see Caveats below.)*
+2. **`vitest_unhandled_setup_error`** (`original`, `position_end`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall <hash>]` (`de7f0ace5bc3ffbd` and `66b5f1893eace368`, respectively).
+3. **`git_status_fatal_error__position_start`**, **`git_status_fatal_error__position_end`** (`empty_output_drop`, exit `128->128`): emits empty stdout and empty stderr. *(Note: these are synthetic position-mutated `git` stderr cases; see Caveats below.)*
 
-On `cargo`, `jest`, `pytest`, `tsc`, `docker`, and `kubectl`, `rtk 1.3.0` achieved **100.0% signal recall and 0.0% silent green**, with high compression on `cargo` (99.7%), `pytest` (99.5%), `tsc` (94.2%), and `jest` (91.0%).
+On `cargo`, `jest`, `pytest` (including `pytest_no_tests_collected`, exit `5->5`), `tsc`, `docker`, and `kubectl`, `rtk 1.3.0` achieved **100.0% signal recall and 0.0% silent green**, with high compression on `pytest` (99.5%), `tsc` (96.7%), `cargo` (96.6%), and `jest` (91.3%).
 
 ---
 
 ## Explicit Caveats & Methodology Notes
 
-- **Curated corpus ≠ SWE-bench:** Results reflect `28` hand-curated golden fixtures plus deterministic synthetic mutations across `10` tool families—not an open-ended SWE-bench or real-repository agent evaluation.
+- **Curated corpus ≠ SWE-bench:** Results reflect `29` hand-curated golden fixtures plus deterministic synthetic mutations across `10` tool families—not an open-ended SWE-bench or real-repository agent evaluation.
+- **Zero-pass / empty-suite guard:** `comp-guard` checks `exit 5` (`pytest_no_tests_collected`), flags `0 passed` / `PASS (0)` / structured zero-pass outputs (`zero_pass_count`) on failing runs with no real error marker, and tracks `zero_pass_drop` when a compressor collapses a passing run with `> 0` passed tests to `0` passed (`zero_pass_drops` in `AdapterSummary`). For live agent `Stop` hooks where a runner may return `exit 0` with zero collected tests, assert both `$? != 0` and `passed > 0` (e.g. via `comp_guard.metrics.extract_pass_count`).
 - **Tested version:** Live `rtk` measurements are strictly for **`rtk 1.3.0`**; behavior in other versions (including `1.4.0+`) may differ.
 - **Analytical cache model:** All dollar costs, `break_even_extra_turns`, and `net_savings_pct` values come from an **analytical sensitivity model**, not real LLM API billing. Actual agent loops may trigger different cache hit rates or multiple cascading recovery turns.
 - **Recall handle nuance:** On `playwright` and `vitest` top-level/setup errors, `rtk 1.3.0` preserves the non-zero exit code and appends a `[full output: rtk recall <hash>]` pointer. `comp-guard` flags these as silent green because the inline summary prints `PASS (0) FAIL (0)` with zero failure cause visible to an agent that does not run an extra recall command.
@@ -271,7 +272,7 @@ comp-guard/
 │   └── rtk_1_3_0.md              # Rendered Markdown benchmark report
 ├── src/comp_guard/
 │   ├── models.py                 # Frozen dataclasses & shared contracts
-│   ├── corpus.py                 # 10 tool families, 28 golden cases, repro registry
+│   ├── corpus.py                 # 10 tool families, 29 golden cases, repro registry
 │   ├── mutator.py                # Deterministic seeded mutator (9 mutations)
 │   ├── adapters.py               # Safe adapters (raw, head-tail, tail-200, hybrid-grep-tail, rtk, rtk-log, rtk-err, --cmd)
 │   ├── metrics.py                # Recall, silent green, exit preservation, false alarm, cache break-even, CI gate
