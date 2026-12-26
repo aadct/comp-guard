@@ -13,6 +13,7 @@ from comp_guard.metrics import (
     evaluate_gate,
     extract_pass_count,
     get_pricing_preset,
+    is_zero_tests_outcome,
     strip_ansi,
     summarize_adapter,
 )
@@ -220,6 +221,26 @@ class TestEvaluateCaseEdgeCases(unittest.TestCase):
         swallowed_nt = evaluate_case(no_tests, _result(no_tests, stdout="PASS (0) FAIL (0)\n", exit_code=0), False)
         self.assertTrue(swallowed_nt.silent_green)
         self.assertFalse(swallowed_nt.exit_preserved)
+
+    def test_is_zero_tests_outcome_respects_skips_and_xfails(self) -> None:
+        self.assertTrue(is_zero_tests_outcome("PASS (0) FAIL (0)\n"))
+        self.assertTrue(is_zero_tests_outcome("0 passed, 0 skipped, 0 xfailed\n"))
+        self.assertTrue(is_zero_tests_outcome("collected 0 items\nno tests ran in 0.01s\n"))
+        self.assertTrue(is_zero_tests_outcome('{"stats": {"expected": 0, "skipped": 0, "unexpected": 0}}'))
+
+        for non_empty in (
+            "1 skipped in 0.01s\n",
+            "1 xfailed in 0.01s\n",
+            "0 passed, 1 skipped in 0.01s\n",
+            "0 passed, 1 xfailed in 0.01s\n",
+            "0 passed, 1 xpassed in 0.01s\n",
+            "test result: ok. 0 passed; 0 failed; 1 ignored\n",
+            "PASS (0) FAIL (0) SKIP (2)\n",
+            '{"stats": {"expected": 0, "skipped": 1, "unexpected": 0}}',
+            '{"numPassedTests": 0, "numPendingTests": 1, "numFailedTests": 0}',
+            "2 passed in 0.01s\n",
+        ):
+            self.assertFalse(is_zero_tests_outcome(non_empty), f"false positive on {non_empty!r}")
 
     def test_ansi_wrapped_and_crlf_cyrillic_matching(self) -> None:
         case = _fail_case(

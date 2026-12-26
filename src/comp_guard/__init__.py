@@ -28,6 +28,7 @@ from comp_guard.metrics import (
     evaluate_gate,
     extract_pass_count,
     get_pricing_preset,
+    is_zero_tests_outcome,
     strip_ansi,
     summarize_adapter,
 )
@@ -117,6 +118,7 @@ __all__ = [
     "summarize_adapter",
     "evaluate_gate",
     "extract_pass_count",
+    "is_zero_tests_outcome",
     "collect_environment",
     "run_benchmark",
     "run_verify_repro",

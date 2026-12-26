@@ -168,6 +168,20 @@ class TestFtsSignals(unittest.TestCase):
             )
             self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
 
+            p_skip = _run_cli(
+                [
+                    "compact",
+                    "--assert-positive-pass",
+                    "--obs-db",
+                    db,
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "print('0 passed, 1 skipped in 0.01s')",
+                ]
+            )
+            self.assertEqual(p_skip.returncode, 0, p_skip.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

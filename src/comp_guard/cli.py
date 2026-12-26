@@ -495,7 +495,7 @@ def _cmd_compact(args: argparse.Namespace) -> int:
         default_obs_db_path,
         format_search_hits,
     )
-    from comp_guard.metrics import extract_pass_count
+    from comp_guard.metrics import is_zero_tests_outcome
 
     db_path = pathlib.Path(args.obs_db) if args.obs_db else default_obs_db_path()
     store = FtsObsStore(db_path)
@@ -556,7 +556,7 @@ def _cmd_compact(args: argparse.Namespace) -> int:
     )
     sys.stdout.write(out)
 
-    if args.assert_positive_pass and exit_code == 0 and extract_pass_count(raw_text) == 0:
+    if args.assert_positive_pass and exit_code == 0 and is_zero_tests_outcome(raw_text):
         print(
             "comp-guard: zero passed tests detected at exit 0 (--assert-positive-pass)",
             file=sys.stderr,

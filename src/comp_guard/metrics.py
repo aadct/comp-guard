@@ -27,6 +27,7 @@ __all__ = [
     "evaluate_gate",
     "extract_pass_count",
     "get_pricing_preset",
+    "is_zero_tests_outcome",
     "strip_ansi",
     "summarize_adapter",
 ]
@@ -148,6 +149,21 @@ _PLAYWRIGHT_EXPECTED_RE: re.Pattern[str] = re.compile(
 _ZERO_TESTS_COLLECTED_RE: re.Pattern[str] = re.compile(
     r"\bcollected\s+0\s+items\b|\bno\s+tests?\s+(?:ran|collected|found)\b|\[\s*no\s+test\s+files\s*\]",
     re.IGNORECASE,
+)
+_NON_PASS_OUTCOME_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b([1-9]\d*)\s+(?:skipped|xfailed|xpassed|ignored|pending|todo|flaky)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:skipped|xfailed|xpassed|ignored|pending|todo|flaky)\s*[:=]\s*([1-9]\d*)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bSKIP(?:PED)?\s*\(\s*([1-9]\d*)\s*\)", re.IGNORECASE),
+    re.compile(r'"(?:numPendingTests|numTodoTests)"\s*:\s*([1-9]\d*)\b'),
+)
+_PLAYWRIGHT_NON_PASS_RE: re.Pattern[str] = re.compile(
+    r'"(?:skipped|flaky)"\s*:\s*([1-9]\d*)\b'
 )
 
 PRICING_PRESETS: dict[str, CacheModelParams] = {
@@ -307,6 +323,23 @@ def extract_pass_count(text: str) -> int | None:
     if _ZERO_TESTS_COLLECTED_RE.search(cleaned):
         return 0
     return None
+
+
+def is_zero_tests_outcome(text: str) -> bool:
+    """Return True when output explicitly reports 0 passed and no skipped/xfailed tests.
+
+    Avoids false positives on all-skipped, all-xfailed, ignored, pending, todo,
+    or flaky exit-0 runs that report ``0 passed`` alongside non-pass outcomes.
+    """
+    cleaned = _normalize_for_match(text)
+    if extract_pass_count(cleaned) != 0:
+        return False
+    for regex in _NON_PASS_OUTCOME_PATTERNS:
+        if regex.search(cleaned):
+            return False
+    if _PLAYWRIGHT_JSON_MARKER_RE.search(cleaned) and _PLAYWRIGHT_NON_PASS_RE.search(cleaned):
+        return False
+    return True
 
 
 def _check_silent_green(
