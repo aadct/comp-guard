@@ -28,6 +28,14 @@ from comp_guard.runner import (
     run_benchmark,
     run_verify_repro,
 )
+from comp_guard.trace import (
+    VALID_TRACE_FORMATS,
+    analyze_trace,
+    diff_traces,
+    render_trace_audit,
+    render_trace_diff,
+    trace_summary_to_dict,
+)
 
 
 def _split_csv(value: str | None) -> list[str]:
@@ -219,6 +227,89 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit 1 if any evaluated adapter reproduces a known regression.",
     )
 
+    # trace-audit
+    ta_p = subparsers.add_parser(
+        "trace-audit",
+        help="Profile token burn, tool-output bloat, and prompt-cache breaks in JSONL logs.",
+    )
+    ta_p.add_argument("path", help="JSONL transcript file or directory of .jsonl files.")
+    ta_p.add_argument(
+        "--format",
+        choices=VALID_TRACE_FORMATS,
+        default="auto",
+        help="Transcript format (default: auto).",
+    )
+    ta_p.add_argument(
+        "--pricing-preset",
+        choices=tuple(PRICING_PRESETS.keys()),
+        default="claude-sonnet-4",
+        help="Pricing preset for analytical cost estimate (default: claude-sonnet-4).",
+    )
+    ta_p.add_argument(
+        "--top",
+        type=int,
+        default=5,
+        help="Number of largest tool-result offenders to show (default: 5).",
+    )
+    ta_p.add_argument(
+        "--no-tiktoken",
+        action="store_true",
+        help="Force deterministic est_tokens_char4 token estimation.",
+    )
+    ta_p.add_argument("--out-json", default=None, help="Optional JSON output path.")
+    ta_p.add_argument("--out-md", default=None, help="Optional Markdown output path.")
+
+    # trace-diff
+    td_p = subparsers.add_parser(
+        "trace-diff",
+        help="Compare before/after JSONL logs to pinpoint token bloat and cache breaks.",
+    )
+    td_p.add_argument("before", help="Baseline .jsonl file or directory.")
+    td_p.add_argument("after", help="Updated .jsonl file or directory.")
+    td_p.add_argument(
+        "--format",
+        choices=VALID_TRACE_FORMATS,
+        default="auto",
+        help="Transcript format (default: auto).",
+    )
+    td_p.add_argument(
+        "--pricing-preset",
+        choices=tuple(PRICING_PRESETS.keys()),
+        default="claude-sonnet-4",
+        help="Pricing preset for analytical cost estimate (default: claude-sonnet-4).",
+    )
+    td_p.add_argument(
+        "--top",
+        type=int,
+        default=5,
+        help="Number of largest tool-result offenders per trace (default: 5).",
+    )
+    td_p.add_argument(
+        "--max-cost-ratio",
+        type=float,
+        default=None,
+        help="Fail (exit 1) if estimated cost ratio after/before exceeds this threshold.",
+    )
+    td_p.add_argument(
+        "--max-tool-bloat-ratio",
+        type=float,
+        default=None,
+        help="Fail (exit 1) if any existing tool's avg tokens/call ratio exceeds this threshold.",
+    )
+    td_p.add_argument(
+        "--max-cache-breaks",
+        type=int,
+        default=None,
+        help="Fail (exit 1) if the 'after' trace exceeds this number of cache breaks.",
+    )
+    td_p.add_argument(
+        "--no-tiktoken",
+        action="store_true",
+        help="Force deterministic est_tokens_char4 token estimation.",
+    )
+    td_p.add_argument("--out-json", default=None, help="Optional JSON output path.")
+    td_p.add_argument("--out-md", default=None, help="Optional Markdown output path.")
+
     return parser
 
 
@@ -324,6 +415,56 @@ def _cmd_verify_repro(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_trace_audit(args: argparse.Namespace) -> int:
+    summary = analyze_trace(
+        args.path,
+        fmt=args.format,
+        pricing_preset=args.pricing_preset,
+        prefer_tiktoken=not args.no_tiktoken,
+        top_n=args.top,
+    )
+    sys.stdout.write(render_trace_audit(summary, markdown=False))
+    if args.out_json:
+        save_json_report(trace_summary_to_dict(summary), args.out_json)
+    if args.out_md:
+        md_path = pathlib.Path(args.out_md)
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(render_trace_audit(summary, markdown=True), encoding="utf-8")
+    return 0
+
+
+def _cmd_trace_diff(args: argparse.Namespace) -> int:
+    before = analyze_trace(
+        args.before,
+        fmt=args.format,
+        pricing_preset=args.pricing_preset,
+        prefer_tiktoken=not args.no_tiktoken,
+        top_n=args.top,
+    )
+    after = analyze_trace(
+        args.after,
+        fmt=args.format,
+        pricing_preset=args.pricing_preset,
+        prefer_tiktoken=not args.no_tiktoken,
+        top_n=args.top,
+    )
+    diff = diff_traces(
+        before,
+        after,
+        max_cost_ratio=args.max_cost_ratio,
+        max_tool_bloat_ratio=args.max_tool_bloat_ratio,
+        max_cache_breaks=args.max_cache_breaks,
+    )
+    sys.stdout.write(render_trace_diff(diff, markdown=False))
+    if args.out_json:
+        save_json_report(diff, args.out_json)
+    if args.out_md:
+        md_path = pathlib.Path(args.out_md)
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(render_trace_diff(diff, markdown=True), encoding="utf-8")
+    return 1 if diff["has_regression"] else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the ``comp-guard`` CLI."""
     parser = build_parser()
@@ -337,6 +478,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_compare(args)
         if args.command == "verify-repro":
             return _cmd_verify_repro(args)
+        if args.command == "trace-audit":
+            return _cmd_trace_audit(args)
+        if args.command == "trace-diff":
+            return _cmd_trace_diff(args)
         raise ValueError(f"Unknown command: {args.command}")
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"comp-guard error: {exc}", file=sys.stderr)

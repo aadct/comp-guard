@@ -175,6 +175,30 @@ pip install -e ".[tiktoken]"
 
 ---
 
+## Trace Bloat & Prompt-Cache Break Profiler (`trace-audit` / `trace-diff`)
+
+`comp-guard` also profiles **real AI coding-agent JSONL transcripts** offline (Claude Code `~/.claude/projects/.../*.jsonl`, Codex CLI `~/.codex/sessions/.../*.jsonl`, or generic JSONL) to explain **why token usage suddenly spiked**:
+
+- **Claude Code streaming dedupe:** deduplicates split assistant records sharing `message.id` (avoiding 2–3× double-counting).
+- **Codex cumulative/subset safety:** uses `last_token_usage` / incremental `total_token_usage` deltas and treats `cached_input_tokens` as a subset of `input_tokens`.
+- **Cache-break detection:** flags sharp `cache_read` collapses paired with the preceding tool call.
+- **Per-tool bloat ranking & turn-1 overhead:** compares `before` vs `after` updates to highlight swollen tool outputs, newly added MCP/tool schemas, and cost-per-turn jumps. *(Cost numbers are analytical estimates from `--pricing-preset`, not provider bills.)*
+
+```bash
+# Profile one session log (or a directory of .jsonl files)
+PYTHONPATH=src python3 -m comp_guard trace-audit before.jsonl --pricing-preset claude-sonnet-4
+
+# Diff before vs after an agent/plugin update (with optional CI gate)
+PYTHONPATH=src python3 -m comp_guard trace-diff before.jsonl after.jsonl \
+  --max-cost-ratio 1.5 \
+  --max-tool-bloat-ratio 2.0 \
+  --max-cache-breaks 1 \
+  --out-json out/trace_diff.json \
+  --out-md out/trace_diff.md
+```
+
+---
+
 ## Testing Your Own Compressor (`--cmd`)
 
 Connect any custom compressor (`headroom`, `lean-ctx`, a shell hook, or a Python filter) using `--cmd NAME=CMD`. `comp-guard` parses `CMD` with `shlex.split` and invokes it with `shell=False` (never shell-interpolated).
