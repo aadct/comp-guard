@@ -1,0 +1,180 @@
+name: comp-guard PR Gate
+description: Run offline zero-LLM silent-error-loss verification against CLI output compressors with zero external installs.
+
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  adapters:
+    description: "Comma-separated built-in adapter names (pass empty string when using cmd only)."
+    required: false
+    default: "raw,hybrid-grep-tail"
+  cmd:
+    description: "Custom compressor command(s) in NAME=CMD format (newline-separated for multiple; supports {input_file} or stdin)."
+    required: false
+    default: ""
+  families:
+    description: "Comma-separated tool families to evaluate (default: all)."
+    required: false
+    default: ""
+  mutations:
+    description: "Number of seeded mutations per failing case."
+    required: false
+    default: "2"
+  allowed-mutations:
+    description: "Comma-separated subset of mutation names to sample from."
+    required: false
+    default: ""
+  seed:
+    description: "Deterministic RNG seed."
+    required: false
+    default: "42"
+  timeout:
+    description: "Per-case adapter timeout in seconds."
+    required: false
+    default: "15.0"
+  no-tiktoken:
+    description: "Force deterministic est_tokens_char4 token estimation (true/false)."
+    required: false
+    default: "true"
+  pricing-preset:
+    description: "Analytical prompt-cache pricing preset."
+    required: false
+    default: "claude-sonnet-4"
+  fail-under-recall:
+    description: "CI gate: fail if any evaluated adapter has signal_recall below this value."
+    required: false
+    default: "0.90"
+  max-silent-green:
+    description: "CI gate: fail if any evaluated adapter has silent_green_rate above this value."
+    required: false
+    default: "0.0"
+  min-exit-preserved:
+    description: "CI gate: fail if any evaluated adapter has exit_preserved_rate below this value."
+    required: false
+    default: ""
+  max-false-alarm:
+    description: "CI gate: fail if any evaluated adapter has false_alarm_rate above this value."
+    required: false
+    default: ""
+  out-json:
+    description: "Optional path to write the strict JSON report."
+    required: false
+    default: "comp-guard-report.json"
+  out-md:
+    description: "Optional path to write the Markdown report."
+    required: false
+    default: "comp-guard-report.md"
+  python-bin:
+    description: "Python 3.10+ interpreter executable."
+    required: false
+    default: "python3"
+  append-summary:
+    description: "Append generated Markdown report to GITHUB_STEP_SUMMARY when out-md is set (true/false)."
+    required: false
+    default: "true"
+
+outputs:
+  json-report:
+    description: "Path to the generated JSON report (empty if out-json is unset)."
+    value: ${{ steps.run.outputs.json-report }}
+  md-report:
+    description: "Path to the generated Markdown report (empty if out-md is unset)."
+    value: ${{ steps.run.outputs.md-report }}
+  exit-code:
+    description: "Exit code returned by comp-guard run (0 pass, 1 gate failure)."
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run comp-guard verification gate
+      id: run
+      shell: bash
+      env:
+        COMP_GUARD_ACTION_PATH: ${{ github.action_path }}
+        INPUT_ADAPTERS: ${{ inputs.adapters }}
+        INPUT_CMD: ${{ inputs.cmd }}
+        INPUT_FAMILIES: ${{ inputs.families }}
+        INPUT_MUTATIONS: ${{ inputs.mutations }}
+        INPUT_ALLOWED_MUTATIONS: ${{ inputs.allowed-mutations }}
+        INPUT_SEED: ${{ inputs.seed }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_NO_TIKTOKEN: ${{ inputs.no-tiktoken }}
+        INPUT_PRICING_PRESET: ${{ inputs.pricing-preset }}
+        INPUT_FAIL_UNDER_RECALL: ${{ inputs.fail-under-recall }}
+        INPUT_MAX_SILENT_GREEN: ${{ inputs.max-silent-green }}
+        INPUT_MIN_EXIT_PRESERVED: ${{ inputs.min-exit-preserved }}
+        INPUT_MAX_FALSE_ALARM: ${{ inputs.max-false-alarm }}
+        INPUT_OUT_JSON: ${{ inputs.out-json }}
+        INPUT_OUT_MD: ${{ inputs.out-md }}
+        INPUT_PYTHON_BIN: ${{ inputs.python-bin }}
+        INPUT_APPEND_SUMMARY: ${{ inputs.append-summary }}
+      run: |
+        set -euo pipefail
+
+        args=(
+          -m comp_guard run
+          --adapters "$INPUT_ADAPTERS"
+          --mutations "$INPUT_MUTATIONS"
+          --seed "$INPUT_SEED"
+          --timeout "$INPUT_TIMEOUT"
+          --pricing-preset "$INPUT_PRICING_PRESET"
+        )
+
+        if [ -n "$INPUT_CMD" ]; then
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            if [ -n "${line//[[:space:]]/}" ]; then
+              args+=(--cmd "$line")
+            fi
+          done <<< "$INPUT_CMD"
+        fi
+
+        if [ -n "$INPUT_FAMILIES" ]; then
+          args+=(--families "$INPUT_FAMILIES")
+        fi
+        if [ -n "$INPUT_ALLOWED_MUTATIONS" ]; then
+          args+=(--allowed-mutations "$INPUT_ALLOWED_MUTATIONS")
+        fi
+        if [ "$INPUT_NO_TIKTOKEN" = "true" ]; then
+          args+=(--no-tiktoken)
+        fi
+        if [ -n "$INPUT_FAIL_UNDER_RECALL" ]; then
+          args+=(--fail-under-recall "$INPUT_FAIL_UNDER_RECALL")
+        fi
+        if [ -n "$INPUT_MAX_SILENT_GREEN" ]; then
+          args+=(--max-silent-green "$INPUT_MAX_SILENT_GREEN")
+        fi
+        if [ -n "$INPUT_MIN_EXIT_PRESERVED" ]; then
+          args+=(--min-exit-preserved "$INPUT_MIN_EXIT_PRESERVED")
+        fi
+        if [ -n "$INPUT_MAX_FALSE_ALARM" ]; then
+          args+=(--max-false-alarm "$INPUT_MAX_FALSE_ALARM")
+        fi
+        if [ -n "$INPUT_OUT_JSON" ]; then
+          args+=(--out-json "$INPUT_OUT_JSON")
+        fi
+        if [ -n "$INPUT_OUT_MD" ]; then
+          args+=(--out-md "$INPUT_OUT_MD")
+        fi
+
+        export PYTHONPATH="${COMP_GUARD_ACTION_PATH}/src${PYTHONPATH:+:$PYTHONPATH}"
+
+        set +e
+        "$INPUT_PYTHON_BIN" "${args[@]}"
+        rc=$?
+        set -e
+
+        {
+          echo "exit-code=${rc}"
+          echo "json-report=${INPUT_OUT_JSON}"
+          echo "md-report=${INPUT_OUT_MD}"
+        } >> "$GITHUB_OUTPUT"
+
+        if [ "$INPUT_APPEND_SUMMARY" = "true" ] && [ -n "$INPUT_OUT_MD" ] && [ -f "$INPUT_OUT_MD" ]; then
+          cat "$INPUT_OUT_MD" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        exit "$rc"

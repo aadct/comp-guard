@@ -1,0 +1,337 @@
+"""Unit tests for evaluation metrics, silent-green detection, and cache economics."""
+from __future__ import annotations
+
+import math
+import unittest
+
+from comp_guard.metrics import (
+    PRICING_PRESETS,
+    compute_cache_break_even,
+    estimate_tokens,
+    evaluate_case,
+    evaluate_gate,
+    get_pricing_preset,
+    strip_ansi,
+    summarize_adapter,
+)
+from comp_guard.models import (
+    AdapterResult,
+    CacheModelParams,
+    GateConfig,
+    SignalGroup,
+    SignalSpec,
+    TestCase,
+)
+
+
+def _fail_case(
+    stdout: str = "FAILED tests/test_a.py::test_x - AssertionError: boom\n",
+    stderr: str = "",
+    exit_code: int = 1,
+    signal_groups: tuple[SignalGroup, ...] | None = None,
+    false_green_patterns: tuple[str, ...] = (r"PASS\s*\(0\)\s*FAIL\s*\(0\)",),
+) -> TestCase:
+    groups = (
+        (
+            SignalGroup("location", (r"tests/test_a\.py",)),
+            SignalGroup("error", (r"AssertionError:\s*boom",)),
+        )
+        if signal_groups is None
+        else signal_groups
+    )
+    return TestCase(
+        case_id="fail_case",
+        family="pytest",
+        name="fail case",
+        description="desc",
+        command_hint=("pytest",),
+        stdout=stdout,
+        stderr=stderr,
+        spec=SignalSpec(
+            expected_exit_code=exit_code,
+            signal_groups=groups,
+            false_green_patterns=false_green_patterns,
+        ),
+    )
+
+
+def _pass_case(
+    stdout: str = "10 passed, 0 failed, 0 errors\n",
+    stderr: str = "",
+) -> TestCase:
+    return TestCase(
+        case_id="pass_case",
+        family="pytest",
+        name="pass case",
+        description="desc",
+        command_hint=("pytest",),
+        stdout=stdout,
+        stderr=stderr,
+        spec=SignalSpec(expected_exit_code=0),
+    )
+
+
+def _result(
+    case: TestCase,
+    stdout: str = "",
+    stderr: str = "",
+    exit_code: int | None = 1,
+    skipped: bool = False,
+    timed_out: bool = False,
+) -> AdapterResult:
+    return AdapterResult(
+        adapter_name="test-adapter",
+        case_id=case.case_id,
+        stdout=stdout,
+        stderr=stderr,
+        exit_code=exit_code,
+        duration_ms=1.5,
+        skipped=skipped,
+        timed_out=timed_out,
+    )
+
+
+class TestTokensAndAnsi(unittest.TestCase):
+    def test_strip_ansi_preserves_unicode_and_crlf(self) -> None:
+        raw = "\x1b[31mОшибка: сбой проверки\x1b[0m\r\n\x1b[1;32mOK\x1b[0m\r\n"
+        self.assertEqual(strip_ansi(raw), "Ошибка: сбой проверки\r\nOK\r\n")
+
+    def test_estimate_tokens_char4_exact(self) -> None:
+        self.assertEqual(estimate_tokens("", prefer_tiktoken=False), (0, "est_tokens_char4"))
+        self.assertEqual(estimate_tokens("a", prefer_tiktoken=False), (1, "est_tokens_char4"))
+        self.assertEqual(
+            estimate_tokens("a" * 100, prefer_tiktoken=False), (25, "est_tokens_char4")
+        )
+        self.assertEqual(
+            estimate_tokens("a" * 101, prefer_tiktoken=False), (26, "est_tokens_char4")
+        )
+
+
+class TestEvaluateCaseEdgeCases(unittest.TestCase):
+    def test_pass_0_fail_0_triggers_silent_green(self) -> None:
+        case = _fail_case()
+        res = _result(case, stdout="PASS (0) FAIL (0)\n\nTime: 0ms\n", exit_code=1)
+        ev = evaluate_case(case, res, prefer_tiktoken=False)
+        self.assertTrue(ev.silent_green)
+        self.assertEqual(ev.silent_green_reason, "false_green_pattern")
+        self.assertEqual(ev.signal_recall, 0.0)
+        self.assertTrue(ev.exit_preserved)
+
+    def test_empty_output_drop_triggers_silent_green(self) -> None:
+        case = _fail_case(stdout="ERROR: fatal failure\n")
+        res = _result(case, stdout="   \n", stderr="", exit_code=1)
+        ev = evaluate_case(case, res, prefer_tiktoken=False)
+        self.assertTrue(ev.silent_green)
+        self.assertEqual(ev.silent_green_reason, "empty_output_drop")
+
+    def test_swallowed_nonzero_exit_on_empty_raw(self) -> None:
+        case = _fail_case(stdout="", stderr="", exit_code=1, signal_groups=())
+        swallowed = evaluate_case(case, _result(case, stdout="", stderr="", exit_code=0), False)
+        self.assertTrue(swallowed.silent_green)
+        self.assertEqual(swallowed.silent_green_reason, "swallowed_nonzero_exit")
+        self.assertFalse(swallowed.exit_preserved)
+
+        preserved = evaluate_case(case, _result(case, stdout="", stderr="", exit_code=1), False)
+        self.assertFalse(preserved.silent_green)
+        self.assertTrue(preserved.exit_preserved)
+
+    def test_real_error_marker_prevents_false_silent_green(self) -> None:
+        case = _fail_case(false_green_patterns=(r"0 failed",))
+        res = _result(case, stdout="0 failed\nERROR: setup crashed unexpectedly\n", exit_code=1)
+        ev = evaluate_case(case, res, prefer_tiktoken=False)
+        self.assertFalse(ev.silent_green)
+
+    def test_ansi_wrapped_and_crlf_cyrillic_matching(self) -> None:
+        case = _fail_case(
+            stdout="\x1b[31mFAILED tests/test_a.py::test_x\x1b[0m\r\nAssertionError: boom — ошибка модуля\r\n",
+            signal_groups=(
+                SignalGroup("location", (r"tests/test_a\.py",)),
+                SignalGroup("error", (r"AssertionError:\s*boom",)),
+                SignalGroup("cyrillic", (r"ошибка модуля",)),
+            ),
+        )
+        res = _result(case, stdout=case.stdout, exit_code=1)
+        ev = evaluate_case(case, res, prefer_tiktoken=False)
+        self.assertEqual(ev.signal_recall, 1.0)
+        self.assertFalse(ev.silent_green)
+        self.assertGreater(ev.raw_bytes, ev.raw_chars)
+
+    def test_passing_control_false_alarm_edge_cases(self) -> None:
+        case = _pass_case()
+        clean = evaluate_case(
+            case,
+            _result(case, stdout="PASS (0) FAIL (0) - 0 failed, 0 errors\n", exit_code=0),
+            False,
+        )
+        self.assertFalse(clean.false_alarm)
+        self.assertTrue(clean.exit_preserved)
+        self.assertIsNone(clean.signal_recall)
+
+        bad_exit = evaluate_case(case, _result(case, stdout="ok\n", exit_code=1), False)
+        self.assertTrue(bad_exit.false_alarm)
+        self.assertFalse(bad_exit.exit_preserved)
+
+        injected_err = evaluate_case(
+            case,
+            _result(case, stdout="ERROR: bogus failure injected\n", exit_code=0),
+            False,
+        )
+        self.assertTrue(injected_err.false_alarm)
+
+    def test_skipped_and_timed_out(self) -> None:
+        case = _fail_case()
+        skipped = evaluate_case(case, _result(case, skipped=True, exit_code=None), False)
+        self.assertTrue(skipped.skipped)
+        self.assertIsNone(skipped.signal_recall)
+        self.assertFalse(skipped.silent_green)
+        self.assertFalse(skipped.exit_preserved)
+
+        timed_out = evaluate_case(case, _result(case, timed_out=True, exit_code=None), False)
+        self.assertTrue(timed_out.timed_out)
+        self.assertFalse(timed_out.silent_green)
+        self.assertFalse(timed_out.exit_preserved)
+
+
+class TestCacheBreakEvenAnalytical(unittest.TestCase):
+    def test_hand_calculated_values_claude_sonnet_4(self) -> None:
+        params = CacheModelParams(
+            preset_name="claude-sonnet-4",
+            input_per_mtok_usd=3.0,
+            cache_read_multiplier=0.10,
+            cache_write_multiplier=1.25,
+            output_per_mtok_usd=15.0,
+            context_tokens=40_000,
+            recovery_output_tokens=600,
+            recovery_tool_tokens=2_000,
+            cache_hit_on_recovery=True,
+            retry_probability_on_loss=1.0,
+            failure_call_share=0.25,
+        )
+        be = compute_cache_break_even(
+            avg_raw_tokens=4_000.0,
+            avg_compressed_tokens=1_000.0,
+            signal_recall=0.8,
+            silent_green_rate=0.1,
+            params=params,
+        )
+        # Hand calculations:
+        # direct_savings = (3000 / 1e6) * 3.0 * 1.25 = 0.01125
+        # prefix_cost = (40000 / 1e6) * 3.0 * 0.10 = 0.012
+        # recovery_tool_cost = (2000 / 1e6) * 3.0 * 1.25 = 0.0075
+        # recovery_out_cost = (600 / 1e6) * 15.0 = 0.009
+        # extra_recovery_turn_cost = 0.0285
+        # estimated_loss_rate = max(0.1, 1 - 0.8) = 0.2
+        # expected_extra_turns = 0.25 * 0.2 * 1.0 = 0.05
+        # expected_cost_delta = 0.05 * 0.0285 - 0.01125 = -0.009825
+        expected_direct = 0.01125
+        expected_turn = 0.0285
+        expected_delta = 0.05 * expected_turn - expected_direct
+        expected_raw_cost = (4_000.0 / 1_000_000.0) * 3.0 * 1.25
+        expected_pct = -expected_delta / expected_raw_cost * 100.0
+
+        self.assertAlmostEqual(be.avg_saved_tokens_per_call, 3000.0, places=9)
+        self.assertAlmostEqual(be.direct_savings_per_call_usd, expected_direct, places=10)
+        self.assertAlmostEqual(be.extra_recovery_turn_cost_usd, expected_turn, places=10)
+        self.assertAlmostEqual(be.break_even_extra_turns, expected_direct / expected_turn, places=10)
+        self.assertAlmostEqual(be.estimated_loss_rate, 0.2, places=10)
+        self.assertAlmostEqual(be.expected_cost_delta_per_call_usd, expected_delta, places=10)
+        self.assertAlmostEqual(be.net_savings_pct, expected_pct, places=8)
+        self.assertFalse(be.is_net_loss)
+        self.assertIn("analytical", be.analytical_disclaimer.lower())
+
+    def test_monotonicity_and_boundary_cases(self) -> None:
+        base = get_pricing_preset("claude-sonnet-4")
+        low_loss = compute_cache_break_even(4000, 1000, 0.95, 0.0, base)
+        high_loss = compute_cache_break_even(4000, 1000, 0.50, 0.3, base)
+        self.assertGreater(
+            high_loss.expected_cost_delta_per_call_usd,
+            low_loss.expected_cost_delta_per_call_usd,
+        )
+
+        big_ctx = CacheModelParams(**{**base.__dict__, "context_tokens": 120_000})
+        be_small = compute_cache_break_even(4000, 1000, 0.9, 0.05, base)
+        be_big = compute_cache_break_even(4000, 1000, 0.9, 0.05, big_ctx)
+        self.assertGreater(be_big.extra_recovery_turn_cost_usd, be_small.extra_recovery_turn_cost_usd)
+        self.assertLess(be_big.break_even_extra_turns, be_small.break_even_extra_turns)
+
+        cache_miss = CacheModelParams(**{**base.__dict__, "cache_hit_on_recovery": False})
+        be_miss = compute_cache_break_even(4000, 1000, 0.9, 0.05, cache_miss)
+        self.assertGreater(be_miss.extra_recovery_turn_cost_usd, be_small.extra_recovery_turn_cost_usd)
+
+        zero_save = compute_cache_break_even(1000, 1000, 1.0, 0.0, base)
+        self.assertEqual(zero_save.direct_savings_per_call_usd, 0.0)
+        self.assertEqual(zero_save.break_even_extra_turns, 0.0)
+        self.assertFalse(zero_save.is_net_loss)
+
+        bloat = compute_cache_break_even(1000, 1500, 1.0, 0.0, base)
+        self.assertTrue(bloat.is_net_loss)
+        self.assertTrue(math.isfinite(bloat.net_savings_pct))
+
+    def test_pricing_presets(self) -> None:
+        self.assertGreaterEqual(len(PRICING_PRESETS), 4)
+        for name in PRICING_PRESETS:
+            preset = get_pricing_preset(name)
+            self.assertEqual(preset.preset_name, name)
+        with self.assertRaises(ValueError):
+            get_pricing_preset("unknown-model")
+
+
+class TestSummarizeAndGate(unittest.TestCase):
+    def test_safety_score_formula_and_gate(self) -> None:
+        params = get_pricing_preset("claude-sonnet-4")
+        f1 = _fail_case()
+        p1 = _pass_case()
+        ev_f = evaluate_case(f1, _result(f1, stdout="PASS (0) FAIL (0)", exit_code=1), False)
+        ev_p = evaluate_case(p1, _result(p1, stdout="ok", exit_code=0), False)
+        summary = summarize_adapter("demo", [ev_f, ev_p], params)
+
+        expected_score = round(
+            100.0
+            * (
+                0.50 * 0.0
+                + 0.30 * (1.0 - 1.0)
+                + 0.15 * 1.0
+                + 0.05 * (1.0 - 0.0)
+            ),
+            2,
+        )
+        self.assertEqual(summary.safety_score, expected_score)
+        self.assertEqual(summary.silent_green_rate, 1.0)
+        self.assertEqual(summary.signal_recall, 0.0)
+
+        passed, failures = evaluate_gate(
+            [summary],
+            GateConfig(
+                fail_under_recall=0.5,
+                max_silent_green=0.1,
+                min_exit_preserved=1.0,
+                max_false_alarm=0.0,
+            ),
+        )
+        self.assertFalse(passed)
+        self.assertEqual(len(failures), 2)
+
+        ok, no_failures = evaluate_gate(
+            [summary],
+            GateConfig(fail_under_recall=0.0, max_silent_green=1.0),
+        )
+        self.assertTrue(ok)
+        self.assertEqual(no_failures, ())
+
+    def test_all_skipped_summary_ignored_by_gate(self) -> None:
+        params = get_pricing_preset("claude-sonnet-4")
+        f1 = _fail_case()
+        ev_skip = evaluate_case(f1, _result(f1, skipped=True, exit_code=None), False)
+        summary = summarize_adapter("missing", [ev_skip], params)
+        self.assertEqual(summary.evaluated_cases, 0)
+        self.assertEqual(summary.safety_score, 0.0)
+        passed, failures = evaluate_gate(
+            [summary],
+            GateConfig(fail_under_recall=0.99, max_silent_green=0.0),
+        )
+        self.assertTrue(passed)
+        self.assertEqual(failures, ())
+
+
+if __name__ == "__main__":
+    unittest.main()

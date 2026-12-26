@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Show environment
+        env:
+          PYTHONPATH: src
+        run: |
+          python3 --version
+          python3 -m comp_guard --version
+          python3 -m comp_guard list
+
+      - name: Run stdlib unittest suite
+        env:
+          PYTHONPATH: src
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run baseline comparison report
+        env:
+          PYTHONPATH: src
+        run: |
+          python3 -m comp_guard run \
+            --adapters raw,head-tail,tail-200,hybrid-grep-tail \
+            --mutations 2 \
+            --seed 42 \
+            --no-tiktoken \
+            --out-json "${{ runner.temp }}/comp-guard-baselines.json" \
+            --out-md "${{ runner.temp }}/comp-guard-baselines.md"
+
+      - name: Run comp-guard CI gate
+        env:
+          PYTHONPATH: src
+        run: |
+          python3 -m comp_guard run \
+            --adapters raw,hybrid-grep-tail \
+            --mutations 2 \
+            --seed 42 \
+            --no-tiktoken \
+            --fail-under-recall 0.90 \
+            --max-silent-green 0.0 \
+            --min-exit-preserved 1.0 \
+            --max-false-alarm 0.0 \
+            --out-json "${{ runner.temp }}/comp-guard-gate.json" \
+            --out-md "${{ runner.temp }}/comp-guard-gate.md"
+
+      - name: Publish job summary
+        if: always()
+        run: |
+          if [ -f "${{ runner.temp }}/comp-guard-baselines.md" ]; then
+            {
+              echo "## Baseline Comparison (Python ${{ matrix.python-version }})"
+              cat "${{ runner.temp }}/comp-guard-baselines.md"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "${{ runner.temp }}/comp-guard-gate.md" ]; then
+            {
+              echo ""
+              echo "## CI Gate (Python ${{ matrix.python-version }})"
+              cat "${{ runner.temp }}/comp-guard-gate.md"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comp-guard-reports-py${{ matrix.python-version }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/comp-guard-baselines.json
+            ${{ runner.temp }}/comp-guard-baselines.md
+            ${{ runner.temp }}/comp-guard-gate.json
+            ${{ runner.temp }}/comp-guard-gate.md
