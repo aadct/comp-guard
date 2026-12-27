@@ -8,14 +8,17 @@ from comp_guard.corpus import get_corpus
 from comp_guard.metrics import (
     PRICING_PRESETS,
     compute_cache_break_even,
+    describe_zero_pass_exemption,
     estimate_tokens,
     evaluate_case,
     evaluate_gate,
+    extract_non_pass_outcomes,
     extract_pass_count,
     get_pricing_preset,
     is_zero_tests_outcome,
     strip_ansi,
     summarize_adapter,
+    wilson_ci,
 )
 from comp_guard.models import (
     AdapterResult,
@@ -230,17 +233,71 @@ class TestEvaluateCaseEdgeCases(unittest.TestCase):
 
         for non_empty in (
             "1 skipped in 0.01s\n",
+            "3 skipped in 0.04s\n",
+            "Pytest: 0 passed, 0 failed, 3 skipped in 0.04s\n",
             "1 xfailed in 0.01s\n",
             "0 passed, 1 skipped in 0.01s\n",
             "0 passed, 1 xfailed in 0.01s\n",
             "0 passed, 1 xpassed in 0.01s\n",
             "test result: ok. 0 passed; 0 failed; 1 ignored\n",
             "PASS (0) FAIL (0) SKIP (2)\n",
+            "PASS (0) FAIL (0) skipped (2)\n",
             '{"stats": {"expected": 0, "skipped": 1, "unexpected": 0}}',
             '{"numPassedTests": 0, "numPendingTests": 1, "numFailedTests": 0}',
             "2 passed in 0.01s\n",
         ):
             self.assertFalse(is_zero_tests_outcome(non_empty), f"false positive on {non_empty!r}")
+
+    def test_extract_non_pass_outcomes_and_exemption_note(self) -> None:
+        self.assertEqual(
+            extract_non_pass_outcomes("============================== 3 skipped in 0.04s ==============================\n"),
+            {"skipped": 3},
+        )
+        self.assertEqual(
+            extract_non_pass_outcomes("Pytest: 0 passed, 0 failed, 2 skipped, 1 xfailed in 0.05s\n"),
+            {"skipped": 2, "xfailed": 1},
+        )
+        self.assertEqual(
+            extract_non_pass_outcomes("test result: ok. 0 passed; 0 failed; 2 ignored\n"),
+            {"ignored": 2},
+        )
+        self.assertEqual(
+            extract_non_pass_outcomes("0 passed, 0 skipped, 0 xfailed\n"),
+            {},
+        )
+        self.assertEqual(
+            extract_non_pass_outcomes("PASS (0) FAIL (0) skipped (2)\n"),
+            {"skipped": 2},
+        )
+        self.assertEqual(
+            describe_zero_pass_exemption("3 skipped in 0.04s\n"),
+            "skipped=3",
+        )
+        self.assertEqual(
+            describe_zero_pass_exemption("0 passed, 2 skipped, 1 xfailed in 0.05s\n"),
+            "skipped=2, xfailed=1",
+        )
+        self.assertIsNone(describe_zero_pass_exemption("2 passed, 1 skipped in 0.04s\n"))
+        self.assertIsNone(describe_zero_pass_exemption("collected 0 items\nno tests ran\n"))
+        self.assertIsNone(describe_zero_pass_exemption("hello world\n"))
+
+    def test_wilson_ci_hand_checked(self) -> None:
+        self.assertEqual(wilson_ci(0, 0), (0.0, 0.0))
+        low, high = wilson_ci(7, 54)
+        self.assertAlmostEqual(low, 0.0643, places=3)
+        self.assertAlmostEqual(high, 0.2442, places=3)
+        low0, high0 = wilson_ci(0, 54)
+        self.assertEqual(low0, 0.0)
+        self.assertAlmostEqual(high0, 0.0664, places=3)
+        low1, high1 = wilson_ci(54, 54)
+        self.assertAlmostEqual(low1, 0.9336, places=3)
+        self.assertEqual(high1, 1.0)
+        with self.assertRaises(ValueError):
+            wilson_ci(5, 4)
+        with self.assertRaises(ValueError):
+            wilson_ci(-1, 10)
+        with self.assertRaises(ValueError):
+            wilson_ci(1, 10, z=-1.0)
 
     def test_ansi_wrapped_and_crlf_cyrillic_matching(self) -> None:
         case = _fail_case(
@@ -432,6 +489,64 @@ class TestSummarizeAndGate(unittest.TestCase):
         )
         self.assertTrue(passed)
         self.assertEqual(failures, ())
+
+    def test_summarize_adapter_clusters_base_fixtures_and_family_ci(self) -> None:
+        params = get_pricing_preset("claude-sonnet-4")
+        orig = _fail_case()
+        mut1 = TestCase(
+            case_id="fail_case__position_end",
+            family="pytest",
+            name="m1",
+            description="d",
+            command_hint=("pytest",),
+            stdout=orig.stdout,
+            stderr="",
+            spec=orig.spec,
+            mutation="position_end",
+            metadata=(("parent_case_id", "fail_case"),),
+        )
+        mut2 = TestCase(
+            case_id="fail_case__position_start",
+            family="pytest",
+            name="m2",
+            description="d",
+            command_hint=("pytest",),
+            stdout=orig.stdout,
+            stderr="",
+            spec=orig.spec,
+            mutation="position_start",
+            metadata=(("parent_case_id", "fail_case"),),
+        )
+        other = TestCase(
+            case_id="other_fail",
+            family="jest",
+            name="other",
+            description="d",
+            command_hint=("jest",),
+            stdout=orig.stdout,
+            stderr="",
+            spec=orig.spec,
+        )
+        ev_orig = evaluate_case(orig, _result(orig, stdout="PASS (0) FAIL (0)", exit_code=1), False)
+        ev_m1 = evaluate_case(mut1, _result(mut1, stdout="PASS (0) FAIL (0)", exit_code=1), False)
+        ev_m2 = evaluate_case(mut2, _result(mut2, stdout="FAILED tests/test_a.py AssertionError: boom", exit_code=1), False)
+        ev_other = evaluate_case(other, _result(other, stdout="FAILED tests/test_a.py AssertionError: boom", exit_code=1), False)
+        summary = summarize_adapter("clustered", [ev_orig, ev_m1, ev_m2, ev_other], params)
+
+        self.assertEqual(summary.silent_green_cases, 2)
+        self.assertEqual(summary.failing_cases, 4)
+        self.assertAlmostEqual(summary.silent_green_rate, 0.5)
+        self.assertEqual(summary.failing_base_fixtures, 2)
+        self.assertEqual(summary.silent_green_base_fixtures, 1)
+        self.assertAlmostEqual(summary.silent_green_base_rate, 0.5)
+        self.assertEqual((summary.silent_green_ci_low, summary.silent_green_ci_high), wilson_ci(2, 4))
+        self.assertEqual((summary.silent_green_base_ci_low, summary.silent_green_base_ci_high), wilson_ci(1, 2))
+        self.assertEqual(summary.by_family["pytest"]["silent_green_cases"], 2)
+        self.assertEqual(summary.by_family["pytest"]["failing_base_fixtures"], 1)
+        self.assertEqual(summary.by_family["pytest"]["silent_green_base_fixtures"], 1)
+        self.assertEqual(summary.by_family["jest"]["silent_green_cases"], 0)
+        self.assertEqual(summary.by_family["jest"]["failing_base_fixtures"], 1)
+        self.assertEqual(summary.by_family["jest"]["silent_green_base_fixtures"], 0)
 
 
 if __name__ == "__main__":

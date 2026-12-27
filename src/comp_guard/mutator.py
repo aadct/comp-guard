@@ -327,6 +327,48 @@ def _build_setup_error(case: TestCase, rng: random.Random) -> tuple[str, str, tu
         )
         return stdout, "", groups
 
+    if family == "eslint":
+        stderr = (
+            "Oops! Something went wrong! :(\n\n"
+            "ESLint: 8.57.0\n\n"
+            f"ESLint couldn't find a configuration file (check line {line_no}).\n"
+        )
+        groups = (
+            SignalGroup("error_type", (r"Something went wrong", r"ESLint")),
+            SignalGroup("cause", (r"configuration file",)),
+        )
+        return "", stderr, groups
+
+    if family == "dotnet":
+        stdout = (
+            "  Determining projects to restore...\n"
+            f"/workspace/src/Bootstrap.cs({line_no},9): error CS0246: "
+            "The type or namespace name 'StartupConfig' could not be found [/workspace/App.csproj]\n\n"
+            "Build FAILED.\n"
+            "    0 Warning(s)\n"
+            "    1 Error(s)\n"
+        )
+        groups = (
+            SignalGroup("location", (r"src/Bootstrap\.cs",)),
+            SignalGroup("error_code", (r"CS0246",)),
+            SignalGroup("cause", (r"StartupConfig", r"Build FAILED")),
+        )
+        return stdout, "", groups
+
+    if family == "ctest":
+        stderr = (
+            f"CMake Error at CMakeLists.txt:{line_no} (include):\n"
+            "  include could not find requested file:\n"
+            "    CTestConfig.cmake\n"
+            "Errors while running CTest\n"
+        )
+        groups = (
+            SignalGroup("location", (r"CMakeLists\.txt", r"CTestConfig\.cmake")),
+            SignalGroup("error_type", (r"CMake Error",)),
+            SignalGroup("cause", (r"could not find requested file",)),
+        )
+        return "", stderr, groups
+
     if family == "docker":
         stdout = (
             "Error response from daemon: failed to create task for container: "

@@ -75,6 +75,14 @@ def _fmt_pct_value(pct: float) -> str:
     return f"{pct:.1f}%"
 
 
+def _fmt_wilson_ci(low: float, high: float) -> str:
+    return f"{low * 100.0:.1f}%–{high * 100.0:.1f}%"
+
+
+def _fmt_count_pct(count: int, total: int, rate: float) -> str:
+    return f"{count}/{total} ({_fmt_pct(rate)})"
+
+
 def _fmt_score(score: float) -> str:
     return f"{score:.1f}"
 
@@ -182,6 +190,24 @@ def render_terminal_table(report: BenchmarkReport) -> str:
             )
         )
     lines.append(_format_aligned_table(headers, table_rows, right_align))
+    evaluated_with_failures = [
+        s for s in report.summaries if s.evaluated_cases > 0 and s.failing_cases > 0
+    ]
+    if evaluated_with_failures:
+        lines.append("")
+        lines.append("Silent-green 95% Wilson CI & base-fixture clusters:")
+        for s in evaluated_with_failures:
+            case_ci = _fmt_wilson_ci(s.silent_green_ci_low, s.silent_green_ci_high)
+            base_ci = _fmt_wilson_ci(
+                s.silent_green_base_ci_low, s.silent_green_base_ci_high
+            )
+            lines.append(
+                f"  - {s.adapter_name}: {s.silent_green_cases}/{s.failing_cases} cases "
+                f"({_fmt_pct(s.silent_green_rate)}, 95% CI {case_ci}) across "
+                f"{s.failing_base_fixtures} base fixtures "
+                f"({s.silent_green_base_fixtures}/{s.failing_base_fixtures} hit, "
+                f"{_fmt_pct(s.silent_green_base_rate)}, 95% CI {base_ci})"
+            )
     lines.append("")
     lines.append(
         "Note: BreakEven = extra recovery turns before token savings turn negative "
@@ -224,26 +250,35 @@ def render_markdown_report(report: BenchmarkReport) -> str:
         "",
         "## Summary",
         "",
-        "| Adapter | Evaluated | Failing | Passing | Signal Recall | Silent Green | Exit Preserved | False Alarm | Token Savings | Safety Score |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Adapter | Evaluated | Failing (Cases/Base) | Passing | Signal Recall | Silent Green (k/N) | Case 95% CI | Base Hit (c/B) | Base 95% CI | Exit Preserved | False Alarm | Token Savings | Safety Score |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
 
     for s in report.summaries:
         if s.evaluated_cases == 0:
             lines.append(
-                f"| `{s.adapter_name}` | 0/{s.total_cases} | 0 | 0 | SKIP | SKIP | SKIP | SKIP | SKIP | SKIP |"
+                f"| `{s.adapter_name}` | 0/{s.total_cases} | 0/0 | 0 | SKIP | SKIP | SKIP | SKIP | SKIP | SKIP | SKIP | SKIP | SKIP |"
             )
             continue
         lines.append(
             f"| `{s.adapter_name}` | {s.evaluated_cases}/{s.total_cases} "
-            f"| {s.failing_cases} | {s.passing_cases} "
-            f"| {_fmt_pct(s.signal_recall)} | {_fmt_pct(s.silent_green_rate)} "
+            f"| {s.failing_cases}/{s.failing_base_fixtures} | {s.passing_cases} "
+            f"| {_fmt_pct(s.signal_recall)} "
+            f"| {_fmt_count_pct(s.silent_green_cases, s.failing_cases, s.silent_green_rate)} "
+            f"| {_fmt_wilson_ci(s.silent_green_ci_low, s.silent_green_ci_high)} "
+            f"| {_fmt_count_pct(s.silent_green_base_fixtures, s.failing_base_fixtures, s.silent_green_base_rate)} "
+            f"| {_fmt_wilson_ci(s.silent_green_base_ci_low, s.silent_green_base_ci_high)} "
             f"| {_fmt_pct(s.exit_preserved_rate)} | {_fmt_pct(s.false_alarm_rate)} "
             f"| {_fmt_pct_value(s.token_savings_pct)} | {_fmt_score(s.safety_score)} |"
         )
 
     lines.extend(
         [
+            "",
+            "> **Sample size & clustering note:** Mutated variants share base fixtures, so "
+            "effective independent sample size is closer to the base-fixture count (`B`), not "
+            "total failing cases (`N`). Read aggregate silent-green percentages alongside the "
+            "Wilson 95% CIs, base-fixture cluster counts, and per-family breakdown below.",
             "",
             "## Analytical Prompt-Cache Break-Even Model",
             "",
@@ -291,20 +326,29 @@ def render_markdown_report(report: BenchmarkReport) -> str:
             "",
             "## Per-Family Breakdown",
             "",
-            "| Adapter | Family | Failing | Passing | Signal Recall | Silent Green | Exit Preserved | False Alarm | Token Savings |",
-            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            "| Adapter | Family | Failing | Passing | Signal Recall | Silent Green (k/N) | Case 95% CI | Base Hit (c/B) | Exit Preserved | False Alarm | Token Savings |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
     for s in report.summaries:
         if s.evaluated_cases == 0:
             continue
         for fam, metrics in s.by_family.items():
+            fam_fail = int(metrics.get("failing_cases", 0))
+            fam_sg_cases = int(metrics.get("silent_green_cases", 0))
+            fam_sg_rate = float(metrics.get("silent_green_rate", 0.0))
+            fam_ci_low = float(metrics.get("silent_green_ci_low", 0.0))
+            fam_ci_high = float(metrics.get("silent_green_ci_high", 0.0))
+            fam_fail_bases = int(metrics.get("failing_base_fixtures", fam_fail))
+            fam_sg_bases = int(metrics.get("silent_green_base_fixtures", fam_sg_cases))
             lines.append(
                 f"| `{s.adapter_name}` | `{fam}` "
-                f"| {int(metrics.get('failing_cases', 0))} "
+                f"| {fam_fail} "
                 f"| {int(metrics.get('passing_cases', 0))} "
                 f"| {_fmt_pct(float(metrics.get('signal_recall', 0.0)))} "
-                f"| {_fmt_pct(float(metrics.get('silent_green_rate', 0.0)))} "
+                f"| {_fmt_count_pct(fam_sg_cases, fam_fail, fam_sg_rate)} "
+                f"| {_fmt_wilson_ci(fam_ci_low, fam_ci_high)} "
+                f"| {fam_sg_bases}/{fam_fail_bases} "
                 f"| {_fmt_pct(float(metrics.get('exit_preserved_rate', 0.0)))} "
                 f"| {_fmt_pct(float(metrics.get('false_alarm_rate', 0.0)))} "
                 f"| {_fmt_pct_value(float(metrics.get('token_savings_pct', 0.0)))} |"
@@ -362,12 +406,20 @@ def render_markdown_report(report: BenchmarkReport) -> str:
         if report.summaries
         else "est_tokens_char4"
     )
+    ref_summary = next((s for s in report.summaries if s.evaluated_cases > 0), None)
+    cluster_caveat = (
+        f" This run has `{ref_summary.failing_cases}` failing cases across "
+        f"`{ref_summary.failing_base_fixtures}` base fixtures; Wilson 95% CIs are "
+        "reported at both case and base-fixture levels because mutated variants are correlated."
+        if ref_summary is not None
+        else ""
+    )
     lines.extend(
         [
             "",
             "## Caveats",
             "",
-            "- Results reflect a curated golden corpus plus deterministic synthetic mutations, not an open-ended SWE-bench evaluation.",
+            "- Results reflect a curated golden corpus plus deterministic synthetic mutations, not an open-ended SWE-bench evaluation." + cluster_caveat,
             f"- Token counts use `{estimator}` and byte/token compression ratios reflect combined stdout/stderr.",
             "- Prompt-cache break-even numbers come from an analytical sensitivity model (not actual LLM API billing).",
             "",

@@ -41,6 +41,9 @@ _RTK_STUB_NAMES: tuple[str, ...] = (
     "vitest",
     "jest",
     "tsc",
+    "eslint",
+    "dotnet",
+    "ctest",
     "docker",
     "kubectl",
     "git",
@@ -791,6 +794,12 @@ class RtkAdapter(_BaseRtkAdapter):
             return ("jest",)
         if family == "tsc":
             return ("tsc",)
+        if family == "eslint":
+            return ("lint", ".")
+        if family == "dotnet":
+            return ("dotnet", "test")
+        if family == "ctest":
+            return ("ctest",)
         if family == "docker":
             return ("docker", "logs", "app")
         if family == "kubectl":

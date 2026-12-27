@@ -36,7 +36,7 @@ def _all_signals_match(case: TestCase) -> tuple[bool, tuple[str, ...]]:
 
 class TestCorpus(unittest.TestCase):
     def test_families_complete_and_ordered(self) -> None:
-        self.assertEqual(len(FAMILIES), 10)
+        self.assertEqual(len(FAMILIES), 13)
         self.assertEqual(list_families(), list(FAMILIES))
         corpus = get_corpus()
         found_families = {c.family for c in corpus}
@@ -107,6 +107,22 @@ class TestCorpus(unittest.TestCase):
         self.assertGreaterEqual(len(payload.get("errors", [])), 1)
         ok, missing = _all_signals_match(repro)
         self.assertTrue(ok, f"rtk#5607 repro missing own signals: {missing}")
+
+    def test_pytest_skip_only_and_jest_setup_error_present(self) -> None:
+        corpus = {c.case_id: c for c in get_corpus()}
+        skip_only = corpus["pytest_skip_only_control"]
+        self.assertEqual(skip_only.family, "pytest")
+        self.assertFalse(skip_only.spec.is_failure)
+        self.assertIn("3 skipped in 0.04s", skip_only.stdout)
+        self.assertIn("skip-only", skip_only.tags)
+
+        jest_setup = corpus["jest_unhandled_setup_error"]
+        self.assertEqual(jest_setup.family, "jest")
+        self.assertTrue(jest_setup.spec.is_failure)
+        payload = json.loads(jest_setup.stdout)
+        self.assertEqual(payload["numFailedTests"], 0)
+        self.assertEqual(payload["numFailedTestSuites"], 1)
+        self.assertFalse(payload["success"])
 
 
 class TestMutator(unittest.TestCase):

@@ -93,6 +93,7 @@ class CaseEvaluation:
     token_compression_ratio: float
     duration_ms: float
     zero_pass_drop: bool = False
+    base_case_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,15 @@ class AdapterSummary:
     cache_break_even: CacheBreakEven
     by_family: dict[str, dict[str, float | int]]
     zero_pass_drops: int = 0
+    silent_green_cases: int = 0
+    silent_green_ci_low: float = 0.0
+    silent_green_ci_high: float = 0.0
+    failing_base_fixtures: int = 0
+    passing_base_fixtures: int = 0
+    silent_green_base_fixtures: int = 0
+    silent_green_base_rate: float = 0.0
+    silent_green_base_ci_low: float = 0.0
+    silent_green_base_ci_high: float = 0.0
 
 
 @dataclass(frozen=True)

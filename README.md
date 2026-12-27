@@ -25,7 +25,7 @@ Existing LLM-based compression benchmarks can be slow, expensive, or unmaintaine
 
 ## Live Benchmark Results (`rtk 1.3.0`)
 
-Measured live on **2026-12-26** with:
+Measured live on **2026-12-27** (`comp-guard v0.3.0`) with:
 
 ```bash
 PYTHONPATH=src python3 -m comp_guard run \
@@ -36,38 +36,43 @@ PYTHONPATH=src python3 -m comp_guard run \
   --out-md benchmarks/rtk_1_3_0.md
 ```
 
-Environment: `Python 3.14.4 (CPython)` · `Linux-7.0.0-48-generic-x86_64-with-glibc2.43` · `rtk 1.3.0` · `29` golden cases (`19` failing, `10` passing controls) across `10` tool families + `2` seeded mutations per failing case = **`67` total cases** (`57` failing, `10` passing) · token estimator `est_tokens_char4`.
+Environment: `Python 3.14.4 (CPython)` · `Linux-7.0.0-48-generic-x86_64-with-glibc2.43` · `rtk 1.3.0` · `42` golden cases (`28` failing, `14` passing controls) across `13` tool families + `2` seeded mutations per failing case = **`98` total cases** (`84` failing across `28` base fixtures, `14` passing) · token estimator `est_tokens_char4`.
 
 Full machine-readable and Markdown artifacts: [`benchmarks/rtk_1_3_0.json`](benchmarks/rtk_1_3_0.json) and [`benchmarks/rtk_1_3_0.md`](benchmarks/rtk_1_3_0.md).
 
 ### Overall Summary
 
-| Adapter | Evaluated | Signal Recall | Silent Green | Exit Preserved | False Alarm | Token Savings | Safety Score | Break-Even Turns |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `raw` | 67/67 | 100.0% | 0.0% | 100.0% | 0.0% | 0.0% | 100.0 | 0.00 |
-| `head-tail` | 67/67 | 63.3% | 0.0% | 100.0% | 0.0% | 97.2% | 81.6 | 2.90 |
-| `tail-200` | 67/67 | 60.5% | 0.0% | 100.0% | 0.0% | 91.8% | 80.2 | 2.74 |
-| `hybrid-grep-tail` | 67/67 | 97.2% | 0.0% | 100.0% | 0.0% | 96.6% | 98.6 | 2.89 |
-| `fts-signals` | 67/67 | 98.3% | 0.0% | 100.0% | 0.0% | 97.4% | 99.2 | 2.91 |
-| `fts-signals-adaptive` | 67/67 | 98.3% | 0.0% | 100.0% | 0.0% | 97.0% | 99.2 | 2.90 |
-| `rtk` | 67/67 | 84.7% | 8.8% | 100.0% | 0.0% | 83.5% | 89.7 | 2.49 |
+| Adapter | Evaluated | Failing (Cases/Base) | Signal Recall | Silent Green (k/N) | Case 95% CI | Base Hit (c/B) | Base 95% CI | Exit Preserved | False Alarm | Token Savings | Safety Score | Break-Even Turns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `raw` | 98/98 | 84/28 | 100.0% | 0/84 (0.0%) | 0.0%–4.4% | 0/28 (0.0%) | 0.0%–12.1% | 100.0% | 0.0% | 0.0% | 100.0 | 0.00 |
+| `head-tail` | 98/98 | 84/28 | 68.9% | 0/84 (0.0%) | 0.0%–4.4% | 0/28 (0.0%) | 0.0%–12.1% | 100.0% | 0.0% | 96.7% | 84.4 | 2.10 |
+| `tail-200` | 98/98 | 84/28 | 66.8% | 0/84 (0.0%) | 0.0%–4.4% | 0/28 (0.0%) | 0.0%–12.1% | 100.0% | 0.0% | 90.4% | 83.4 | 1.96 |
+| `hybrid-grep-tail` | 98/98 | 84/28 | 97.1% | 0/84 (0.0%) | 0.0%–4.4% | 0/28 (0.0%) | 0.0%–12.1% | 100.0% | 0.0% | 96.0% | 98.5 | 2.08 |
+| `fts-signals` | 98/98 | 84/28 | 98.8% | 0/84 (0.0%) | 0.0%–4.4% | 0/28 (0.0%) | 0.0%–12.1% | 100.0% | 0.0% | 97.0% | 99.4 | 2.10 |
+| `fts-signals-adaptive` | 98/98 | 84/28 | 99.2% | 0/84 (0.0%) | 0.0%–4.4% | 0/28 (0.0%) | 0.0%–12.1% | 100.0% | 0.0% | 96.6% | 99.6 | 2.10 |
+| `rtk` | 98/98 | 84/28 | 83.0% | 6/84 (7.1%) | 3.3%–14.7% | 4/28 (14.3%) | 5.7%–31.5% | 100.0% | 0.0% | 89.5% | 89.3 | 1.94 |
 
-*Exact counts behind Signal Recall:* `raw` 177/177, `head-tail` 112/177, `tail-200` 107/177, `hybrid-grep-tail` 172/177, `fts-signals` 174/177, `fts-signals-adaptive` 174/177, `rtk` 150/177 signal groups matched. *(Note: the earlier 64-case `v0.1.0` run reported `rtk` at 81.4% recall / 13.0% silent green (`7/54`); adding `pytest_no_tests_collected` shifted global `seed=42` mutation draws for later families. `rtk 1.3.0` passes `pytest_no_tests_collected` with exit `5->5` and `Pytest: No tests collected`.)*
+> **Sample size & clustering note:** Mutated variants share base fixtures, so effective independent sample size is closer to **`28` base fixtures (`B`)**, not `84` failing cases (`N`). Quote aggregate silent-green results with counts, Wilson 95% CIs, and per-family numbers—e.g. `6/84 failing cases across 28 base fixtures (7.1%, 95% Wilson CI 3.3%–14.7%; 4/28 base fixtures hit, 14.3%, 95% Wilson CI 5.7%–31.5%)`—never as a bare headline percentage.
+
+*Exact counts behind Signal Recall:* `raw` 241/241, `head-tail` 166/241, `tail-200` 161/241, `hybrid-grep-tail` 234/241, `fts-signals` 238/241, `fts-signals-adaptive` 239/241, `rtk` 200/241 signal groups matched. *(Earlier versions used smaller corpora: `v0.1.0` had 64 cases / 18 failing base fixtures with `rtk` at 7/54 silent green [13.0%, 95% Wilson CI 6.4%–24.4%]; `v0.2.0` had 67 cases / 19 failing base fixtures with `rtk` at 5/57 [8.8%, 95% Wilson CI 3.8%–18.9%]. Expanding the corpus to 13 families / 42 base cases also shifts global `seed=42` mutation draws for later families. `rtk 1.3.0` passes both `pytest_no_tests_collected` [`exit 5->5`, `Pytest: No tests collected`] and `pytest_skip_only_control` [`exit 0->0`, `Pytest: 0 passed, 0 failed, 3 skipped in 0.04s`].)*
 
 ### Per-Family Breakdown for `rtk 1.3.0`
 
-| Family | Failing | Passing | Signal Recall | Silent Green | Exit Preserved | False Alarm | Token Savings |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `cargo` | 6 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 96.6% |
-| `docker` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 0.4% |
-| `git` | 6 | 1 | 66.7% | 33.3% | 100.0% | 0.0% | 98.2% |
-| `jest` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 91.3% |
-| `kubectl` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 2.1% |
-| `log` | 6 | 1 | 88.9% | 0.0% | 100.0% | 0.0% | 99.9% |
-| `playwright` | 9 | 1 | 41.7% | 11.1% | 100.0% | 0.0% | 99.2% |
-| `pytest` | 12 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 99.5% |
-| `tsc` | 3 | 1 | 100.0% | 0.0% | 100.0% | 0.0% | 96.7% |
-| `vitest` | 6 | 1 | 66.7% | 33.3% | 100.0% | 0.0% | 97.4% |
+| Family | Failing | Passing | Signal Recall | Silent Green (k/N) | Case 95% CI | Base Hit (c/B) | Exit Preserved | False Alarm | Token Savings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cargo` | 9 | 1 | 100.0% | 0/9 (0.0%) | 0.0%–29.9% | 0/3 | 100.0% | 0.0% | 80.2% |
+| `ctest` | 3 | 1 | 100.0% | 0/3 (0.0%) | 0.0%–56.1% | 0/1 | 100.0% | 0.0% | 50.0% |
+| `docker` | 3 | 1 | 100.0% | 0/3 (0.0%) | 0.0%–56.1% | 0/1 | 100.0% | 0.0% | 3.3% |
+| `dotnet` | 6 | 1 | 100.0% | 0/6 (0.0%) | 0.0%–39.0% | 0/2 | 100.0% | 0.0% | 5.3% |
+| `eslint` | 6 | 1 | 41.7% | 0/6 (0.0%) | 0.0%–39.0% | 0/2 | 100.0% | 0.0% | 90.0% |
+| `git` | 9 | 1 | 82.6% | 1/9 (11.1%) | 2.0%–43.5% | 1/3 | 100.0% | 0.0% | 38.9% |
+| `jest` | 6 | 1 | 66.7% | 2/6 (33.3%) | 9.7%–70.0% | 1/2 | 100.0% | 0.0% | 99.7% |
+| `kubectl` | 3 | 1 | 100.0% | 0/3 (0.0%) | 0.0%–56.1% | 0/1 | 100.0% | 0.0% | 3.3% |
+| `log` | 6 | 1 | 81.2% | 0/6 (0.0%) | 0.0%–39.0% | 0/2 | 100.0% | 0.0% | 99.9% |
+| `playwright` | 9 | 1 | 41.7% | 1/9 (11.1%) | 2.0%–43.5% | 1/3 | 100.0% | 0.0% | 99.2% |
+| `pytest` | 12 | 2 | 100.0% | 0/12 (0.0%) | 0.0%–24.2% | 0/4 | 100.0% | 0.0% | 99.5% |
+| `tsc` | 6 | 1 | 100.0% | 0/6 (0.0%) | 0.0%–39.0% | 0/2 | 100.0% | 0.0% | 99.8% |
+| `vitest` | 6 | 1 | 61.1% | 2/6 (33.3%) | 9.7%–70.0% | 1/2 | 100.0% | 0.0% | 93.2% |
 
 ### Analytical Prompt-Cache Break-Even Model (`claude-sonnet-4` preset)
 
@@ -78,12 +83,12 @@ Preset assumptions: input `$3.00/MTok`, cache read `0.10x`, cache write `1.25x`,
 | Adapter | Avg Saved Tok | Direct Savings/Call | Recovery Turn Cost | Break-Even Turns | Est. Loss Rate | Expected Delta/Call | Net Savings % | Net Loss? |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | `raw` | 0.0 | $0.00000 | $0.02850 | 0.00 | 0.0% | $0.00000 | 0.0% | NO |
-| `head-tail` | 22074.4 | $0.08278 | $0.02850 | 2.90 | 36.7% | -$0.08016 | 94.1% | NO |
-| `tail-200` | 20847.7 | $0.07818 | $0.02850 | 2.74 | 39.5% | -$0.07536 | 88.4% | NO |
-| `hybrid-grep-tail` | 21937.9 | $0.08227 | $0.02850 | 2.89 | 2.8% | -$0.08207 | 96.3% | NO |
-| `fts-signals` | 22119.2 | $0.08295 | $0.02850 | 2.91 | 1.7% | -$0.08283 | 97.2% | NO |
-| `fts-signals-adaptive` | 22048.8 | $0.08268 | $0.02850 | 2.90 | 1.7% | -$0.08256 | 96.9% | NO |
-| `rtk` | 18961.1 | $0.07110 | $0.02850 | 2.49 | 15.3% | -$0.07002 | 82.2% | NO |
+| `head-tail` | 15950.2 | $0.05981 | $0.02850 | 2.10 | 31.1% | -$0.05760 | 93.1% | NO |
+| `tail-200` | 14913.3 | $0.05592 | $0.02850 | 1.96 | 33.2% | -$0.05356 | 86.6% | NO |
+| `hybrid-grep-tail` | 15835.7 | $0.05938 | $0.02850 | 2.08 | 2.9% | -$0.05918 | 95.7% | NO |
+| `fts-signals` | 15996.0 | $0.05999 | $0.02850 | 2.10 | 1.2% | -$0.05990 | 96.8% | NO |
+| `fts-signals-adaptive` | 15936.7 | $0.05976 | $0.02850 | 2.10 | 0.8% | -$0.05970 | 96.5% | NO |
+| `rtk` | 14764.8 | $0.05537 | $0.02850 | 1.94 | 17.0% | -$0.05416 | 87.5% | NO |
 
 ### `verify-repro` Result: `rtk-ai/rtk#5607` on `rtk 1.3.0`
 
@@ -100,29 +105,33 @@ Reproduced outputs:
   - rtk#5607 [rtk] (https://github.com/rtk-ai/rtk/issues/5607): PASS (0) FAIL (0) Time: 412ms [full output: rtk recall 818e26f38370b1e0]
 ```
 
-### What Triggered Silent-Green Cases on `rtk 1.3.0`
+### What Triggered Silent-Green (and Notable Error-Loss) Cases on `rtk 1.3.0`
 
-Across the 57 failing cases (`5/57` = `8.8%`), `rtk 1.3.0` preserved the non-zero exit code on all of them (`100.0%`), and emitted either a `PASS (0) FAIL (0)` summary or empty output:
+Across `84` failing cases (`28` base fixtures), `rtk 1.3.0` preserved the non-zero exit code on all of them (`100.0%`), and triggered silent green on **`6/84` cases (`7.1%`, 95% Wilson CI `3.3%–14.7%`) across `4/28` base fixtures (`14.3%`, 95% Wilson CI `5.7%–31.5%`)**:
 
 1. **`playwright_rtk_5607_toplevel_errors`** (`false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) Time: 412ms [full output: rtk recall 818e26f38370b1e0]`.
-2. **`vitest_unhandled_setup_error`** (`original`, `position_end`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall <hash>]` (`de7f0ace5bc3ffbd` and `66b5f1893eace368`, respectively).
-3. **`git_status_fatal_error__position_start`**, **`git_status_fatal_error__position_end`** (`empty_output_drop`, exit `128->128`): emits empty stdout and empty stderr. *(Note: these are synthetic position-mutated `git` stderr cases; see Caveats below.)*
+2. **`vitest_unhandled_setup_error`** (`original`, `position_end`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall <hash>]` (`de7f0ace5bc3ffbd` and `d126d41d322e67c5`, respectively).
+3. **`jest_unhandled_setup_error`** (`original`, `buried_10k`; `false_green_pattern`, exit `1->1`): emits `PASS (0) FAIL (0) [full output: rtk recall <hash>]` (`804f54a9a415a497` and `aa5a8bc8db8a6a5a`, respectively)—confirming the same `PASS (0) FAIL (0)` setup-error gap affects all three JS/TS JSON test-runner parsers (`playwright`, `vitest`, `jest`).
+4. **`git_status_fatal_error__position_middle`** (`empty_output_drop`, exit `128->128`): emits empty stdout and empty stderr. *(Synthetic position-mutated `git` stderr case; see Caveats below.)*
 
-On `cargo`, `jest`, `pytest` (including `pytest_no_tests_collected`, exit `5->5`), `tsc`, `docker`, and `kubectl`, `rtk 1.3.0` achieved **100.0% signal recall and 0.0% silent green**, with high compression on `pytest` (99.5%), `tsc` (96.7%), `cargo` (96.6%), and `jest` (91.3%).
+Separately (not counted as silent green because `failed` remains in output), **`eslint_config_missing_stderr`** (`original`, `position_end`; exit `2->2`, recall `0.0%`) drops the stderr root cause (`ESLint couldn't find a configuration file.`) and emits `ESLint output (JSON parse failed: EOF while parsing a value at line 1 column 0)`.
+
+On `cargo`, `ctest`, `docker`, `dotnet`, `kubectl`, `pytest` (including `pytest_no_tests_collected` [`exit 5->5`] and `pytest_skip_only_control` [`exit 0->0`]), and `tsc`, `rtk 1.3.0` achieved **100.0% signal recall and 0/N silent green**, with strong compression on `tsc` (99.8%), `pytest` (99.5%), `cargo` (80.2%), and `ctest` (50.0%).
 
 ---
 
 ## Explicit Caveats & Methodology Notes
 
-- **Curated corpus ≠ SWE-bench:** Results reflect `29` hand-curated golden fixtures plus deterministic synthetic mutations across `10` tool families—not an open-ended SWE-bench or real-repository agent evaluation.
-- **Zero-pass / empty-suite guard:** `comp-guard` checks `exit 5` (`pytest_no_tests_collected`), flags `0 passed` / `PASS (0)` / structured zero-pass outputs (`zero_pass_count`) on failing runs with no real error marker, and tracks `zero_pass_drop` when a compressor collapses a passing run with `> 0` passed tests to `0` passed (`zero_pass_drops` in `AdapterSummary`). For live agent `Stop` hooks where a runner may return `exit 0` with zero collected tests, assert both `$? != 0` and `passed > 0` (e.g. via `comp_guard.metrics.extract_pass_count`).
+- **Curated corpus ≠ SWE-bench:** Results reflect `42` hand-curated golden fixtures (`28` failing, `14` passing) plus deterministic synthetic mutations across `13` tool families—not an open-ended SWE-bench or real-repository agent evaluation.
+- **Zero-pass / empty-suite / skip-only guard:** `comp-guard` checks `exit 5` (`pytest_no_tests_collected`), includes an authentic `pytest` skip-only control (`pytest_skip_only_control`, `3 skipped in 0.04s`, which `rtk 1.3.0` rewrites to `Pytest: 0 passed, 0 failed, 3 skipped in 0.04s`), flags `0 passed` / `PASS (0)` / structured zero-pass outputs (`zero_pass_count`) on failing runs with no real error marker, and tracks `zero_pass_drop` when a compressor collapses a passing run with `> 0` passed tests to `0` passed (`zero_pass_drops` in `AdapterSummary`). In `comp-guard compact --assert-positive-pass`, all-skipped/xfailed/ignored runs are exempted from failing exit 1 **and print a diagnostic note to `stderr`** (e.g. `comp-guard: 0 passed tests at exit 0, exempted (skipped=3) (--assert-positive-pass)`) so `0 passed` never stays silently green.
+- **Clustered sample size & Wilson CIs:** Mutated variants share base fixtures, so `84` failing cases are **not** 84 independent observations; effective sample size is closer to `28` base fixtures. Both case-level and base-fixture-level Wilson 95% CIs are reported in JSON, Markdown, and terminal output.
 - **Tested version:** Live `rtk` measurements are strictly for **`rtk 1.3.0`**; behavior in other versions (including `1.4.0+`) may differ.
 - **Analytical cache model:** All dollar costs, `break_even_extra_turns`, and `net_savings_pct` values come from an **analytical sensitivity model**, not real LLM API billing. Actual agent loops may trigger different cache hit rates or multiple cascading recovery turns.
-- **Recall handle nuance:** On `playwright` and `vitest` top-level/setup errors, `rtk 1.3.0` preserves the non-zero exit code and appends a `[full output: rtk recall <hash>]` pointer. `comp-guard` flags these as silent green because the inline summary prints `PASS (0) FAIL (0)` with zero failure cause visible to an agent that does not run an extra recall command.
-- **Synthetic `git` mutations:** `position_start`/`position_end` wrap the original `git` stderr message with synthetic noise lines, which is more aggressive than typical `git` stderr output.
+- **Recall handle nuance:** On `playwright`, `vitest`, and `jest` top-level/setup errors, `rtk 1.3.0` preserves the non-zero exit code and appends a `[full output: rtk recall <hash>]` pointer. `comp-guard` flags these as silent green because the inline summary prints `PASS (0) FAIL (0)` with zero failure cause visible to an agent that does not run an extra recall command.
+- **Synthetic `git` mutations:** `position_start`/`position_middle`/`position_end` wrap the original `git` stderr message with synthetic noise lines, which is more aggressive than typical `git` stderr output.
 - **Token estimator:** Default runs use the deterministic `est_tokens_char4` estimator (`ceil(len(text) / 4)`). Pass/install `tiktoken` only if you want `cl100k_base` counts (note `--no-tiktoken` forces `est_tokens_char4`).
 - **Simple baseline:** `hybrid-grep-tail` is a compact reference baseline inspired by LogDx-CI; its high score on this corpus reflects that it explicitly extracts JSON errors plus header + grep matches + tail.
-- **Short-output trade-off (`fts-signals` vs `rtk`):** `fts-signals` passes short outputs (`<= 6 KB` and `<= 120 lines`) verbatim—so it never mangles short failures like `rtk#5607`, while `rtk 1.3.0` compresses short passing/failing runs (`pytest`, `cargo`, `jest`) much more aggressively. Total token savings above are dominated by large multi-thousand-line outputs. `fts-signals-adaptive` trims `exit 0` output tighter (`head=10, tail=15, max_lines=90`) and keeps richer context on failures (`tail=35, context=±2, signal_limit=35`), which is why its savings are `0.4pp` below fixed `fts-signals` on this failure-heavy (`57/67`) corpus.
+- **Short-output trade-off (`fts-signals` vs `rtk`):** `fts-signals` passes short outputs (`<= 6 KB` and `<= 120 lines`) verbatim—so it never mangles short failures like `rtk#5607`, while `rtk 1.3.0` compresses short passing/failing runs (`pytest`, `cargo`, `jest`, `tsc`) much more aggressively. Total token savings above are dominated by large multi-thousand-line outputs. `fts-signals-adaptive` trims `exit 0` output tighter (`head=10, tail=15, max_lines=90`) and keeps richer context on failures (`tail=35, context=±2, signal_limit=35`), which is why its savings are `0.4pp` below fixed `fts-signals` on this failure-heavy (`84/98`) corpus.
 
 ---
 
@@ -292,14 +301,15 @@ comp-guard/
 │   └── rtk_1_3_0.md              # Rendered Markdown benchmark report
 ├── src/comp_guard/
 │   ├── models.py                 # Frozen dataclasses & shared contracts
-│   ├── corpus.py                 # 10 tool families, 29 golden cases, repro registry
+│   ├── corpus.py                 # 13 tool families, 42 golden cases, repro registry
 │   ├── mutator.py                # Deterministic seeded mutator (9 mutations)
 │   ├── adapters.py               # Safe adapters (raw, head-tail, tail-200, hybrid-grep-tail, fts-signals, fts-signals-adaptive, rtk, rtk-log, rtk-err, --cmd)
 │   ├── fts_signals.py            # Pure-stdlib signal-priority + SQLite FTS5 compactor
-│   ├── metrics.py                # Recall, silent green, exit preservation, false alarm, cache break-even, CI gate
+│   ├── metrics.py                # Recall, silent green, Wilson 95% CI, cluster metrics, zero-pass guard, cache break-even, CI gate
+│   ├── trace.py                  # Offline JSONL trace-audit / trace-diff profiler
 │   ├── runner.py                 # Benchmark runner, verify-repro, report comparison
 │   ├── report.py                 # Terminal table, strict JSON & Markdown renderers
-│   └── cli.py                    # CLI: list, run, compare, verify-repro
+│   └── cli.py                    # CLI: list, run, compare, verify-repro, trace-audit, trace-diff, compact
 └── tests/                        # Pure stdlib unittest suite (+ live rtk integration test)
 ```
 

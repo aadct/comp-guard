@@ -181,6 +181,24 @@ class TestFtsSignals(unittest.TestCase):
                 ]
             )
             self.assertEqual(p_skip.returncode, 0, p_skip.stderr)
+            self.assertIn("skipped=1", p_skip.stderr)
+            self.assertIn("0 passed", p_skip.stderr)
+
+            p_skip_only = _run_cli(
+                [
+                    "compact",
+                    "--assert-positive-pass",
+                    "--obs-db",
+                    db,
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "print('============================== 3 skipped in 0.04s ==============================')",
+                ]
+            )
+            self.assertEqual(p_skip_only.returncode, 0, p_skip_only.stderr)
+            self.assertIn("skipped=3", p_skip_only.stderr)
+            self.assertNotIn("skipped=", p_ok.stderr)
 
 
 if __name__ == "__main__":

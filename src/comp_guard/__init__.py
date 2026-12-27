@@ -22,15 +22,19 @@ from comp_guard.cli import build_parser, main
 from comp_guard.corpus import FAMILIES, get_corpus, get_repro_cases, list_families
 from comp_guard.metrics import (
     PRICING_PRESETS,
+    WILSON_Z_95,
     compute_cache_break_even,
+    describe_zero_pass_exemption,
     estimate_tokens,
     evaluate_case,
     evaluate_gate,
+    extract_non_pass_outcomes,
     extract_pass_count,
     get_pricing_preset,
     is_zero_tests_outcome,
     strip_ansi,
     summarize_adapter,
+    wilson_ci,
 )
 from comp_guard.models import (
     AdapterResult,
@@ -69,7 +73,7 @@ from comp_guard.runner import (
     run_verify_repro,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",
@@ -118,7 +122,11 @@ __all__ = [
     "summarize_adapter",
     "evaluate_gate",
     "extract_pass_count",
+    "extract_non_pass_outcomes",
+    "describe_zero_pass_exemption",
     "is_zero_tests_outcome",
+    "WILSON_Z_95",
+    "wilson_ci",
     "collect_environment",
     "run_benchmark",
     "run_verify_repro",

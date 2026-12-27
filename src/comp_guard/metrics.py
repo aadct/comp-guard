@@ -21,16 +21,23 @@ __all__ = [
     "DEFAULT_FALSE_ALARM_PATTERNS",
     "DEFAULT_FALSE_GREEN_PATTERNS",
     "PRICING_PRESETS",
+    "WILSON_Z_95",
     "compute_cache_break_even",
+    "describe_zero_pass_exemption",
     "estimate_tokens",
     "evaluate_case",
     "evaluate_gate",
+    "extract_non_pass_outcomes",
     "extract_pass_count",
     "get_pricing_preset",
     "is_zero_tests_outcome",
     "strip_ansi",
     "summarize_adapter",
+    "wilson_ci",
 ]
+
+# Two-sided 95% normal quantile (Phi^-1(0.975)) for Wilson score intervals.
+WILSON_Z_95: float = 1.959963984540054
 
 # Matches CSI, OSC, and 2-character ANSI escape sequences.
 ANSI_ESCAPE_RE: re.Pattern[str] = re.compile(
@@ -150,21 +157,42 @@ _ZERO_TESTS_COLLECTED_RE: re.Pattern[str] = re.compile(
     r"\bcollected\s+0\s+items\b|\bno\s+tests?\s+(?:ran|collected|found)\b|\[\s*no\s+test\s+files\s*\]",
     re.IGNORECASE,
 )
+_NON_PASS_LABELS: tuple[str, ...] = (
+    "skipped",
+    "xfailed",
+    "xpassed",
+    "ignored",
+    "pending",
+    "todo",
+    "flaky",
+)
 _NON_PASS_OUTCOME_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b([1-9]\d*)\s+(?:skipped|xfailed|xpassed|ignored|pending|todo|flaky)\b",
+        r"\b([1-9]\d*)\s+(skipped|xfailed|xpassed|ignored|pending|todo|flaky)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:skipped|xfailed|xpassed|ignored|pending|todo|flaky)\s*[:=]\s*([1-9]\d*)\b",
+        r"\b(skipped|xfailed|xpassed|ignored|pending|todo|flaky)\s*[:=]\s*([1-9]\d*)\b",
         re.IGNORECASE,
     ),
-    re.compile(r"\bSKIP(?:PED)?\s*\(\s*([1-9]\d*)\s*\)", re.IGNORECASE),
-    re.compile(r'"(?:numPendingTests|numTodoTests)"\s*:\s*([1-9]\d*)\b'),
+    re.compile(r"\b(SKIP(?:PED)?)\s*\(\s*([1-9]\d*)\s*\)", re.IGNORECASE),
+    re.compile(r'"(numPendingTests|numTodoTests)"\s*:\s*([1-9]\d*)\b'),
 )
 _PLAYWRIGHT_NON_PASS_RE: re.Pattern[str] = re.compile(
-    r'"(?:skipped|flaky)"\s*:\s*([1-9]\d*)\b'
+    r'"(skipped|flaky)"\s*:\s*([1-9]\d*)\b'
 )
+_NON_PASS_LABEL_MAP: dict[str, str] = {
+    "skip": "skipped",
+    "skipped": "skipped",
+    "xfailed": "xfailed",
+    "xpassed": "xpassed",
+    "ignored": "ignored",
+    "pending": "pending",
+    "todo": "todo",
+    "flaky": "flaky",
+    "numpendingtests": "pending",
+    "numtodotests": "todo",
+}
 
 PRICING_PRESETS: dict[str, CacheModelParams] = {
     "claude-sonnet-4": CacheModelParams(
@@ -325,6 +353,41 @@ def extract_pass_count(text: str) -> int | None:
     return None
 
 
+def extract_non_pass_outcomes(text: str) -> dict[str, int]:
+    """Extract positive non-pass test outcome counts (skipped/xfailed/ignored/etc.).
+
+    Returns an empty dict when no positive non-pass outcome markers are found.
+    When the same label appears multiple times (e.g. file-level and test-level
+    totals), keeps the largest reported count.
+    """
+    cleaned = _normalize_for_match(text)
+    if not cleaned.strip():
+        return {}
+    counts: dict[str, int] = {}
+
+    def _record(raw_label: str, raw_count: str) -> None:
+        label = _NON_PASS_LABEL_MAP.get(raw_label.lower())
+        if label is None:
+            return
+        value = int(raw_count)
+        if value <= 0:
+            return
+        if value > counts.get(label, 0):
+            counts[label] = value
+
+    for idx, regex in enumerate(_NON_PASS_OUTCOME_PATTERNS):
+        for match in regex.finditer(cleaned):
+            if idx == 0:
+                _record(match.group(2), match.group(1))
+            else:
+                _record(match.group(1), match.group(2))
+    if _PLAYWRIGHT_JSON_MARKER_RE.search(cleaned):
+        for match in _PLAYWRIGHT_NON_PASS_RE.finditer(cleaned):
+            _record(match.group(1), match.group(2))
+
+    return {label: counts[label] for label in _NON_PASS_LABELS if label in counts}
+
+
 def is_zero_tests_outcome(text: str) -> bool:
     """Return True when output explicitly reports 0 passed and no skipped/xfailed tests.
 
@@ -334,12 +397,50 @@ def is_zero_tests_outcome(text: str) -> bool:
     cleaned = _normalize_for_match(text)
     if extract_pass_count(cleaned) != 0:
         return False
-    for regex in _NON_PASS_OUTCOME_PATTERNS:
-        if regex.search(cleaned):
-            return False
-    if _PLAYWRIGHT_JSON_MARKER_RE.search(cleaned) and _PLAYWRIGHT_NON_PASS_RE.search(cleaned):
-        return False
-    return True
+    return not extract_non_pass_outcomes(cleaned)
+
+
+def describe_zero_pass_exemption(text: str) -> str | None:
+    """Return a concise non-pass outcome summary when zero passed tests are exempted.
+
+    Returns strings like ``"skipped=3"`` or ``"skipped=2, xfailed=1"`` for runs
+    with no positive pass count (``0`` or omitted, as in pytest's
+    ``"3 skipped in 0.04s"``) that have positive non-pass outcomes, or ``None``
+    otherwise.
+    """
+    cleaned = _normalize_for_match(text)
+    pass_count = extract_pass_count(cleaned)
+    if pass_count is not None and pass_count > 0:
+        return None
+    outcomes = extract_non_pass_outcomes(cleaned)
+    if not outcomes:
+        return None
+    return ", ".join(f"{label}={count}" for label, count in outcomes.items())
+
+
+def wilson_ci(
+    successes: int,
+    total: int,
+    z: float = WILSON_Z_95,
+) -> tuple[float, float]:
+    """Return the two-sided Wilson score confidence interval ``(low, high)``."""
+    if total < 0 or successes < 0 or successes > total:
+        raise ValueError(
+            f"Invalid binomial counts for Wilson CI: successes={successes}, total={total}"
+        )
+    if not math.isfinite(z) or z < 0.0:
+        raise ValueError(f"z must be finite and >= 0, got {z!r}")
+    if total == 0:
+        return (0.0, 0.0)
+    p_hat = successes / total
+    z2 = z * z
+    denom = 1.0 + (z2 / total)
+    center = (p_hat + z2 / (2.0 * total)) / denom
+    spread = math.sqrt((p_hat * (1.0 - p_hat) / total) + (z2 / (4.0 * total * total)))
+    half = (z * spread) / denom
+    low = max(0.0, min(1.0, center - half))
+    high = max(0.0, min(1.0, center + half))
+    return (_norm_zero(low), _norm_zero(high))
 
 
 def _check_silent_green(
@@ -431,6 +532,7 @@ def evaluate_case(
     token_ratio = (compressed_tokens / raw_tokens) if raw_tokens > 0 else 1.0
 
     is_failure = case.spec.is_failure
+    base_case_id = dict(case.metadata).get("parent_case_id", case.case_id)
 
     if result.skipped:
         return CaseEvaluation(
@@ -460,6 +562,7 @@ def evaluate_case(
             byte_compression_ratio=byte_ratio,
             token_compression_ratio=token_ratio,
             duration_ms=result.duration_ms,
+            base_case_id=base_case_id,
         )
 
     raw_clean = _normalize_for_match(raw_combined)
@@ -528,11 +631,49 @@ def evaluate_case(
         token_compression_ratio=token_ratio,
         duration_ms=result.duration_ms,
         zero_pass_drop=zero_pass_drop,
+        base_case_id=base_case_id,
     )
 
 
 def _norm_zero(value: float) -> float:
     return 0.0 if value == 0.0 else value
+
+
+def _base_fixture_id(ev: CaseEvaluation) -> str:
+    if ev.base_case_id:
+        return ev.base_case_id
+    if ev.mutation and ev.mutation != "original":
+        suffix = f"__{ev.mutation}"
+        if ev.case_id.endswith(suffix):
+            return ev.case_id[: -len(suffix)]
+    return ev.case_id
+
+
+def _compute_silent_green_stats(
+    failing: Sequence[CaseEvaluation],
+    passing: Sequence[CaseEvaluation],
+) -> tuple[int, float, float, float, int, int, int, float, float, float]:
+    sg_cases = sum(1 for e in failing if e.silent_green)
+    sg_rate = sg_cases / len(failing) if failing else 0.0
+    sg_ci_low, sg_ci_high = wilson_ci(sg_cases, len(failing))
+
+    fail_bases = {_base_fixture_id(e) for e in failing}
+    pass_bases = {_base_fixture_id(e) for e in passing}
+    sg_bases = {_base_fixture_id(e) for e in failing if e.silent_green}
+    sg_base_rate = len(sg_bases) / len(fail_bases) if fail_bases else 0.0
+    sg_base_ci_low, sg_base_ci_high = wilson_ci(len(sg_bases), len(fail_bases))
+    return (
+        sg_cases,
+        sg_rate,
+        sg_ci_low,
+        sg_ci_high,
+        len(fail_bases),
+        len(pass_bases),
+        len(sg_bases),
+        sg_base_rate,
+        sg_base_ci_low,
+        sg_base_ci_high,
+    )
 
 
 def compute_cache_break_even(
@@ -658,11 +799,18 @@ def summarize_adapter(
         len(e.matched_signal_groups) + len(e.missing_signal_groups) for e in failing
     )
 
-    silent_green_rate = (
-        sum(1 for e in failing if e.silent_green) / failing_cases
-        if failing_cases > 0
-        else 0.0
-    )
+    (
+        silent_green_cases,
+        silent_green_rate,
+        silent_green_ci_low,
+        silent_green_ci_high,
+        failing_base_fixtures,
+        passing_base_fixtures,
+        silent_green_base_fixtures,
+        silent_green_base_rate,
+        silent_green_base_ci_low,
+        silent_green_base_ci_high,
+    ) = _compute_silent_green_stats(failing, passing)
     false_alarm_rate = (
         sum(1 for e in passing if e.false_alarm) / passing_cases
         if passing_cases > 0
@@ -733,11 +881,18 @@ def summarize_adapter(
             len(e.matched_signal_groups) + len(e.missing_signal_groups)
             for e in fam_fail
         )
-        fam_sg = (
-            sum(1 for e in fam_fail if e.silent_green) / len(fam_fail)
-            if fam_fail
-            else 0.0
-        )
+        (
+            fam_sg_cases,
+            fam_sg,
+            fam_sg_ci_low,
+            fam_sg_ci_high,
+            fam_fail_bases,
+            fam_pass_bases,
+            fam_sg_bases,
+            fam_sg_base_rate,
+            fam_sg_base_ci_low,
+            fam_sg_base_ci_high,
+        ) = _compute_silent_green_stats(fam_fail, fam_pass)
         fam_fa = (
             sum(1 for e in fam_pass if e.false_alarm) / len(fam_pass)
             if fam_pass
@@ -768,7 +923,16 @@ def summarize_adapter(
             "matched_signal_groups": fam_matched,
             "total_signal_groups": fam_total_groups,
             "signal_recall": fam_recall,
+            "silent_green_cases": fam_sg_cases,
             "silent_green_rate": fam_sg,
+            "silent_green_ci_low": fam_sg_ci_low,
+            "silent_green_ci_high": fam_sg_ci_high,
+            "failing_base_fixtures": fam_fail_bases,
+            "passing_base_fixtures": fam_pass_bases,
+            "silent_green_base_fixtures": fam_sg_bases,
+            "silent_green_base_rate": fam_sg_base_rate,
+            "silent_green_base_ci_low": fam_sg_base_ci_low,
+            "silent_green_base_ci_high": fam_sg_base_ci_high,
             "exit_preserved_rate": fam_exit,
             "false_alarm_rate": fam_fa,
             "token_compression_ratio": fam_tok_ratio,
@@ -799,6 +963,15 @@ def summarize_adapter(
         cache_break_even=cache_break_even,
         by_family=by_family,
         zero_pass_drops=zero_pass_drops,
+        silent_green_cases=silent_green_cases,
+        silent_green_ci_low=silent_green_ci_low,
+        silent_green_ci_high=silent_green_ci_high,
+        failing_base_fixtures=failing_base_fixtures,
+        passing_base_fixtures=passing_base_fixtures,
+        silent_green_base_fixtures=silent_green_base_fixtures,
+        silent_green_base_rate=silent_green_base_rate,
+        silent_green_base_ci_low=silent_green_base_ci_low,
+        silent_green_base_ci_high=silent_green_base_ci_high,
     )
 
 

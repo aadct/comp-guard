@@ -18,6 +18,9 @@ FAMILIES: tuple[str, ...] = (
     "vitest",
     "jest",
     "tsc",
+    "eslint",
+    "dotnet",
+    "ctest",
     "docker",
     "kubectl",
     "log",
@@ -216,6 +219,20 @@ def _build_pytest_cases() -> list[TestCase]:
         ]
     )
 
+    skip_only_stdout = "\n".join(
+        [
+            "============================= test session starts ==============================",
+            "platform linux -- Python 3.12.7, pytest-8.3.4, pluggy-1.5.0",
+            "rootdir: /workspace",
+            "collected 3 items",
+            "",
+            "tests/test_gpu.py sss                                                    [100%]",
+            "",
+            "============================== 3 skipped in 0.04s ==============================",
+            "",
+        ]
+    )
+
     return [
         TestCase(
             case_id="pytest_assert_failure",
@@ -291,6 +308,17 @@ def _build_pytest_cases() -> list[TestCase]:
                 ),
             ),
             tags=("collection", "zero-tests"),
+        ),
+        TestCase(
+            case_id="pytest_skip_only_control",
+            family="pytest",
+            name="pytest skip-only control (exit 0)",
+            description="Authentic pytest run where all 3 collected tests are skipped (exit 0, no '0 passed' line in raw output).",
+            command_hint=("pytest",),
+            stdout=skip_only_stdout,
+            stderr="",
+            spec=_pass_spec(),
+            tags=("control", "pass", "skip-only"),
         ),
         TestCase(
             case_id="pytest_pass_control",
@@ -679,6 +707,19 @@ def _build_cargo_cases() -> list[TestCase]:
         ]
     )
 
+    build_script_stderr = "\n".join(
+        [
+            "   Compiling openssl-sys v0.9.102",
+            "error: failed to run custom build command for `openssl-sys v0.9.102`",
+            "",
+            "Caused by:",
+            "  process didn't exit successfully: `target/debug/build/openssl-sys/build-script-main` (exit status: 101)",
+            "  --- stderr",
+            "  Could not find directory of OpenSSL installation, and this `-sys` crate cannot proceed.",
+            "",
+        ]
+    )
+
     pass_stdout = "\n".join(
         [
             "running 8 tests",
@@ -734,6 +775,24 @@ def _build_cargo_cases() -> list[TestCase]:
                 ),
             ),
             tags=("compile-error", "stderr"),
+        ),
+        TestCase(
+            case_id="cargo_build_script_error",
+            family="cargo",
+            name="cargo build script failure",
+            description="Native crate build.rs failure on stderr before tests can run.",
+            command_hint=("cargo", "test"),
+            stdout="",
+            stderr=build_script_stderr,
+            spec=_fail_spec(
+                101,
+                (
+                    SignalGroup("crate", (r"openssl-sys",)),
+                    SignalGroup("error_type", (r"failed to run custom build command",)),
+                    SignalGroup("cause", (r"Could not find directory of OpenSSL installation", r"OpenSSL")),
+                ),
+            ),
+            tags=("build-script", "stderr"),
         ),
         TestCase(
             case_id="cargo_pass_control",
@@ -1004,6 +1063,38 @@ def _build_jest_cases() -> list[TestCase]:
         ],
     }
 
+    setup_error_payload: dict[str, object] = {
+        "numFailedTestSuites": 1,
+        "numFailedTests": 0,
+        "numPassedTestSuites": 0,
+        "numPassedTests": 0,
+        "numPendingTestSuites": 0,
+        "numPendingTests": 0,
+        "numRuntimeErrorTestSuites": 1,
+        "numTodoTests": 0,
+        "numTotalTestSuites": 1,
+        "numTotalTests": 0,
+        "openHandles": [],
+        "snapshot": {"added": 0, "didUpdate": False, "failure": False, "filesAdded": 0, "total": 0},
+        "startTime": 1766743430000,
+        "success": False,
+        "wasInterrupted": False,
+        "testResults": [
+            {
+                "name": "/workspace/src/__tests__/auth.test.ts",
+                "status": "failed",
+                "startTime": 1766743430010,
+                "endTime": 1766743430025,
+                "summary": "",
+                "message": (
+                    "  ● Test suite failed to run\n\n"
+                    "    Cannot find module './missing-config' from 'src/__tests__/auth.test.ts'\n"
+                ),
+                "assertionResults": [],
+            }
+        ],
+    }
+
     pass_payload: dict[str, object] = {
         "numFailedTestSuites": 0,
         "numFailedTests": 0,
@@ -1072,6 +1163,24 @@ def _build_jest_cases() -> list[TestCase]:
             tags=("unit", "json"),
         ),
         TestCase(
+            case_id="jest_unhandled_setup_error",
+            family="jest",
+            name="Jest JSON suite setup error",
+            description="Jest JSON report where module resolution fails before any test executes (numFailedTests=0).",
+            command_hint=("jest", "--no-watch", "--json"),
+            stdout=_json_dumps(setup_error_payload),
+            stderr="",
+            spec=_fail_spec(
+                1,
+                (
+                    SignalGroup("location", (r"auth\.test\.ts",)),
+                    SignalGroup("error_type", (r"Cannot find module", r"Test suite failed to run")),
+                    SignalGroup("cause", (r"missing-config",)),
+                ),
+            ),
+            tags=("unit", "json", "setup-error"),
+        ),
+        TestCase(
             case_id="jest_pass_control",
             family="jest",
             name="Jest JSON passing control",
@@ -1113,6 +1222,23 @@ def _build_tsc_cases() -> list[TestCase]:
                 ),
             ),
             tags=("typecheck", "compile-error"),
+        ),
+        TestCase(
+            case_id="tsc_config_error",
+            family="tsc",
+            name="TypeScript config option error",
+            description="tsc fails immediately on an unknown compiler flag (error TS5023).",
+            command_hint=("tsc", "--noEmit"),
+            stdout="error TS5023: Unknown compiler option '--strictNullCheck'.\n",
+            stderr="",
+            spec=_fail_spec(
+                1,
+                (
+                    SignalGroup("error_code", (r"TS5023",)),
+                    SignalGroup("cause", (r"Unknown compiler option", r"strictNullCheck")),
+                ),
+            ),
+            tags=("typecheck", "config-error"),
         ),
         TestCase(
             case_id="tsc_pass_control",
@@ -1357,6 +1483,28 @@ def _build_git_cases() -> list[TestCase]:
             tags=("vcs", "stderr-only"),
         ),
         TestCase(
+            case_id="git_merge_conflict",
+            family="git",
+            name="git merge content conflict",
+            description="git merge exits 1 with content conflict in src/billing.py.",
+            command_hint=("git", "merge", "feature/pay"),
+            stdout=(
+                "Auto-merging src/billing.py\n"
+                "CONFLICT (content): Merge conflict in src/billing.py\n"
+                "Automatic merge failed; fix conflicts and then commit the result.\n"
+            ),
+            stderr="",
+            spec=_fail_spec(
+                1,
+                (
+                    SignalGroup("severity", (r"CONFLICT",)),
+                    SignalGroup("location", (r"src/billing\.py",)),
+                    SignalGroup("cause", (r"Merge conflict", r"Automatic merge failed")),
+                ),
+            ),
+            tags=("vcs", "conflict"),
+        ),
+        TestCase(
             case_id="git_status_clean_control",
             family="git",
             name="git status clean control",
@@ -1375,6 +1523,261 @@ def _build_git_cases() -> list[TestCase]:
     ]
 
 
+def _build_eslint_cases() -> list[TestCase]:
+    json_fail = json.dumps(
+        [
+            {
+                "filePath": "/workspace/src/api/client.ts",
+                "messages": [
+                    {
+                        "ruleId": "@typescript-eslint/no-unused-vars",
+                        "severity": 2,
+                        "message": "'token' is defined but never used.",
+                        "line": 14,
+                        "column": 7,
+                    },
+                    {
+                        "ruleId": "no-eval",
+                        "severity": 2,
+                        "message": "eval can be harmful.",
+                        "line": 42,
+                        "column": 3,
+                    },
+                ],
+                "errorCount": 2,
+                "warningCount": 0,
+            }
+        ],
+        indent=2,
+    ) + "\n"
+    json_pass = json.dumps(
+        [
+            {
+                "filePath": "/workspace/src/api/client.ts",
+                "messages": [],
+                "errorCount": 0,
+                "warningCount": 0,
+            }
+        ],
+        indent=2,
+    ) + "\n"
+    config_missing_stderr = (
+        "Oops! Something went wrong! :(\n\n"
+        "ESLint: 8.57.0\n\n"
+        "ESLint couldn't find a configuration file.\n"
+    )
+    return [
+        TestCase(
+            case_id="eslint_json_errors",
+            family="eslint",
+            name="ESLint JSON rule errors",
+            description="ESLint JSON report with two severity-2 rule violations in src/api/client.ts.",
+            command_hint=("eslint", "."),
+            stdout=json_fail,
+            stderr="",
+            spec=_fail_spec(
+                1,
+                (
+                    SignalGroup("location", (r"src/api/client\.ts",)),
+                    SignalGroup("unused_rule", (r"no-unused-vars",)),
+                    SignalGroup("eval_rule", (r"no-eval",)),
+                ),
+            ),
+            tags=("lint", "json"),
+        ),
+        TestCase(
+            case_id="eslint_config_missing_stderr",
+            family="eslint",
+            name="ESLint missing config crash (stderr)",
+            description="ESLint exits 2 with a stderr crash message and empty stdout before JSON output.",
+            command_hint=("eslint", "."),
+            stdout="",
+            stderr=config_missing_stderr,
+            spec=_fail_spec(
+                2,
+                (
+                    SignalGroup("error_type", (r"Something went wrong", r"configuration file")),
+                    SignalGroup("cause", (r"couldn't find a configuration file", r"configuration file")),
+                ),
+            ),
+            tags=("lint", "stderr-only", "config-error"),
+        ),
+        TestCase(
+            case_id="eslint_pass_control",
+            family="eslint",
+            name="ESLint JSON passing control",
+            description="Clean ESLint JSON report with zero errors and zero warnings.",
+            command_hint=("eslint", "."),
+            stdout=json_pass,
+            stderr="",
+            spec=_pass_spec(),
+            tags=("control", "pass", "lint", "json"),
+        ),
+    ]
+
+
+def _build_dotnet_cases() -> list[TestCase]:
+    test_fail_stdout = "\n".join(
+        [
+            "  Determining projects to restore...",
+            "  All projects are up-to-date for restore.",
+            "  Ledger.Tests -> /workspace/bin/Debug/net8.0/Ledger.Tests.dll",
+            "Test run for /workspace/bin/Debug/net8.0/Ledger.Tests.dll (.NETCoreApp,Version=v8.0)",
+            "VSTest version 17.9.0",
+            "",
+            "Starting test execution, please wait...",
+            "A total of 1 test files matched the specified pattern.",
+            "  Failed Ledger.Tests.TransferTests.RejectsOverdraft [12 ms]",
+            "  Error Message:",
+            "   Assert.Throws() Failure",
+            "  Stack Trace:",
+            "     at Ledger.Tests.TransferTests.RejectsOverdraft() in /workspace/tests/TransferTests.cs:line 44",
+            "",
+            "Failed!  - Failed:     1, Passed:     4, Skipped:     0, Total:     5, Duration: 88 ms - Ledger.Tests.dll (net8.0)",
+            "",
+        ]
+    )
+    build_fail_stdout = "\n".join(
+        [
+            "  Determining projects to restore...",
+            "/workspace/src/Ledger.cs(19,14): error CS0103: The name 'amountCents' does not exist in the current context [/workspace/Ledger.csproj]",
+            "",
+            "Build FAILED.",
+            "    0 Warning(s)",
+            "    1 Error(s)",
+            "",
+        ]
+    )
+    pass_stdout = "\n".join(
+        [
+            "  Determining projects to restore...",
+            "  All projects are up-to-date for restore.",
+            "Test run for /workspace/bin/Debug/net8.0/Ledger.Tests.dll",
+            "",
+            "Passed!  - Failed:     0, Passed:     6, Skipped:     0, Total:     6, Duration: 61 ms - Ledger.Tests.dll (net8.0)",
+            "",
+        ]
+    )
+    return [
+        TestCase(
+            case_id="dotnet_test_failure",
+            family="dotnet",
+            name="dotnet test assertion failure",
+            description="VSTest unit test failure with method name, Assert.Throws message, and file:line.",
+            command_hint=("dotnet", "test"),
+            stdout=test_fail_stdout,
+            stderr="",
+            spec=_fail_spec(
+                1,
+                (
+                    SignalGroup("test_name", (r"RejectsOverdraft",)),
+                    SignalGroup("location", (r"TransferTests\.cs:line 44", r"TransferTests\.cs")),
+                    SignalGroup("cause", (r"Assert\.Throws",)),
+                ),
+            ),
+            tags=("unit", "dotnet"),
+        ),
+        TestCase(
+            case_id="dotnet_build_error",
+            family="dotnet",
+            name="dotnet build compile error CS0103",
+            description="MSBuild C# compiler error halting dotnet test.",
+            command_hint=("dotnet", "test"),
+            stdout=build_fail_stdout,
+            stderr="",
+            spec=_fail_spec(
+                1,
+                (
+                    SignalGroup("error_code", (r"CS0103",)),
+                    SignalGroup("location", (r"src/Ledger\.cs\(19,14\)", r"Ledger\.cs")),
+                    SignalGroup("cause", (r"amountCents",)),
+                ),
+            ),
+            tags=("compile-error", "dotnet"),
+        ),
+        TestCase(
+            case_id="dotnet_pass_control",
+            family="dotnet",
+            name="dotnet test passing control",
+            description="All 6 .NET unit tests pass cleanly.",
+            command_hint=("dotnet", "test"),
+            stdout=pass_stdout,
+            stderr="",
+            spec=_pass_spec(),
+            tags=("control", "pass", "dotnet"),
+        ),
+    ]
+
+
+def _build_ctest_cases() -> list[TestCase]:
+    fail_stdout = "\n".join(
+        [
+            "Test project /workspace/build",
+            "    Start 1: parser_test",
+            "1/3 Test #1: parser_test ......................   Passed    0.02 sec",
+            "    Start 2: auth_token_test",
+            "2/3 Test #2: auth_token_test ..................***Failed    0.11 sec",
+            "    Start 3: cache_evict_test",
+            "3/3 Test #3: cache_evict_test .................   Passed    0.03 sec",
+            "",
+            "67% tests passed, 1 tests failed out of 3",
+            "",
+            "Total Test time (real) =   0.16 sec",
+            "",
+            "The following tests FAILED:",
+            "\t  2 - auth_token_test (Failed)",
+            "Errors while running CTest",
+            "",
+        ]
+    )
+    pass_stdout = "\n".join(
+        [
+            "Test project /workspace/build",
+            "    Start 1: parser_test",
+            "1/3 Test #1: parser_test ......................   Passed    0.02 sec",
+            "    Start 2: auth_token_test",
+            "2/3 Test #2: auth_token_test ..................   Passed    0.05 sec",
+            "    Start 3: cache_evict_test",
+            "3/3 Test #3: cache_evict_test .................   Passed    0.03 sec",
+            "",
+            "100% tests passed, 0 tests failed out of 3",
+            "",
+            "Total Test time (real) =   0.10 sec",
+            "",
+        ]
+    )
+    return [
+        TestCase(
+            case_id="ctest_test_failure",
+            family="ctest",
+            name="CTest failing test case",
+            description="CTest exits 8 with 1 failing test (auth_token_test) out of 3.",
+            command_hint=("ctest",),
+            stdout=fail_stdout,
+            stderr="",
+            spec=_fail_spec(
+                8,
+                (
+                    SignalGroup("test_name", (r"auth_token_test",)),
+                    SignalGroup("outcome", (r"Failed", r"Errors while running CTest")),
+                ),
+            ),
+            tags=("unit", "ctest"),
+        ),
+        TestCase(
+            case_id="ctest_pass_control",
+            family="ctest",
+            name="CTest passing control",
+            description="All 3 CTest checks pass cleanly.",
+            command_hint=("ctest",),
+            stdout=pass_stdout,
+            stderr="",
+            spec=_pass_spec(),
+            tags=("control", "pass", "ctest"),
+        ),
+    ]
+
+
 def _all_cases() -> list[TestCase]:
     return [
         *_build_pytest_cases(),
@@ -1383,6 +1786,9 @@ def _all_cases() -> list[TestCase]:
         *_build_vitest_cases(),
         *_build_jest_cases(),
         *_build_tsc_cases(),
+        *_build_eslint_cases(),
+        *_build_dotnet_cases(),
+        *_build_ctest_cases(),
         *_build_docker_cases(),
         *_build_kubectl_cases(),
         *_build_log_cases(),

@@ -56,7 +56,12 @@ class TestRunnerAndReports(unittest.TestCase):
         term = render_terminal_table(report)
         md = render_markdown_report(report)
         self.assertIn("raw", term)
+        self.assertIn("95% CI", term)
+        self.assertIn("base fixtures", term)
         self.assertIn("hybrid-grep-tail", md)
+        self.assertIn("Case 95% CI", md)
+        self.assertIn("Base Hit (c/B)", md)
+        self.assertIn("effective independent sample size", md)
         self.assertIn("Analytical", md)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,6 +70,12 @@ class TestRunnerAndReports(unittest.TestCase):
             loaded = load_json_report(json_path)
             self.assertEqual(loaded["seed"], 7)
             self.assertEqual(len(loaded["summaries"]), 2)
+            s0 = loaded["summaries"][0]
+            self.assertIn("silent_green_ci_low", s0)
+            self.assertIn("silent_green_ci_high", s0)
+            self.assertIn("failing_base_fixtures", s0)
+            self.assertIn("silent_green_base_fixtures", s0)
+            self.assertIn("silent_green_ci_low", s0["by_family"]["pytest"])
 
             bad_path = pathlib.Path(tmp) / "bad.json"
             with self.assertRaises(ValueError):

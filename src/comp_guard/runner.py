@@ -29,7 +29,7 @@ from comp_guard.models import (
 from comp_guard.mutator import generate_mutated_cases
 
 SCHEMA_VERSION = "1.0"
-TOOL_VERSION = "0.2.0"
+TOOL_VERSION = "0.3.0"
 DEFAULT_ADAPTERS: tuple[str, ...] = (
     "raw",
     "head-tail",
